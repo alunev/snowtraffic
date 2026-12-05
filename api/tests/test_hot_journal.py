@@ -69,6 +69,15 @@ def test_api_answers_json_503_while_the_journal_is_hot(hot_db, api, path):
     assert r.headers["retry-after"] == "60"
 
 
+
+def test_the_503_logs_the_database_error(hot_db, api, caplog):
+    """A bad query is an sqlite3.Error too: the public answer hides the text, the server
+    log keeps it, so a real bug behind a 503 is still seen."""
+    with caplog.at_level("ERROR", logger="uvicorn.error"):
+        assert api.get("/routes").status_code == 503
+    logged = [r.getMessage() for r in caplog.records if r.name == "uvicorn.error"]
+    assert len(logged) == 1 and "/routes" in logged[0] and "OperationalError" in logged[0], logged
+
 def load_poller(name, monkeypatch, config):
     monkeypatch.setitem(sys.modules, "config", types.SimpleNamespace(**config))
     monkeypatch.syspath_prepend(str(POLLER))

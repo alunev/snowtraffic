@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import ipaddress
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -73,7 +74,11 @@ app.add_middleware(
 def database_unavailable(request: Request, exc: sqlite3.Error):
     """A database the API cannot read, e.g. a hot journal left by a killed poller, which a
     read-only connection cannot roll back (the next poller run does): a JSON 503 the
-    browser may retry, not a bare 500. The error text stays out of the public answer."""
+    browser may retry, not a bare 500. The error text stays out of the public answer, and
+    goes to the server log instead, so a real bug (a bad query is an sqlite3.Error too) is
+    still seen."""
+    logging.getLogger("uvicorn.error").error(
+        "database error on %s: %r", request.url.path, exc)
     return JSONResponse(status_code=503, headers={"Retry-After": "60"},
                         content={"detail": "Database temporarily unavailable"})
 
@@ -763,6 +768,8 @@ def get_weather_history(
     # The window is on measurement time, not poll time: a poll can store an hour that is
     # already old. measured_at is SNOTEL station time; datetime() reads its three stored
     # shapes ('YYYY-MM-DD HH:MM', with ':SS', date-only) as one, so the text compares exactly.
+    # The plain text bound on the cutoff's date lets the (station_id, measured_at) index
+    # skip older rows; it keeps every shape from that date on, and datetime() decides.
     cutoff = (snotel_now() - timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M:%S')
 
     # Get raw weather data for the requested time period, grouped by measured_at to dedupe
@@ -779,11 +786,12 @@ def get_weather_history(
         FROM weather_data
         WHERE station_id = ?
         AND measured_at IS NOT NULL
+        AND measured_at >= ?
         AND datetime(measured_at) >= ?
         GROUP BY station_id, measured_at
         ORDER BY measured_at ASC
         LIMIT ?
-    """, (station_id, cutoff, limit))
+    """, (station_id, cutoff[:10], cutoff, limit))
 
     raw_data = cursor.fetchall()
 

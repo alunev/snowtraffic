@@ -232,3 +232,41 @@ def test_budget_counter_sees_the_old_loop(seeded_db, old, url, monkeypatch):
     """Positive control: the same counter on the old per-timestamp loop is far over budget."""
     statements = count_statements(old, url, monkeypatch)
     assert len(statements) > 500
+
+
+
+def vm_steps(db_path, sql):
+    """SQLite virtual-machine steps a query takes: deterministic, and it grows with the
+    rows the query reads, which the plan text cannot show."""
+    steps = [0]
+
+    def count():
+        steps[0] += 1
+
+    conn = sqlite3.connect(db_path)
+    conn.set_progress_handler(count, 1)
+    conn.execute(sql).fetchall()
+    conn.close()
+    return steps[0]
+
+
+def test_weather_window_reads_only_the_rows_near_the_window(seeded_db, new, monkeypatch):
+    """datetime(measured_at) cannot bound the (station_id, measured_at) index, so the
+    window query read every row the station ever stored; a text bound on the cutoff's
+    date lets the index skip the older ones. The fixture holds 30 days: reading them all
+    takes about 25 times the steps of a 24 h window with the bound, under 5 times without."""
+    statements = []
+    real = main.get_db_connection
+
+    def traced():
+        conn = real()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(main, "get_db_connection", traced)
+    assert new.get("/weather/history?hours=24").status_code == 200
+    window = [s for s in statements if "datetime(measured_at) >=" in s]
+    assert len(window) == 1, statements
+    everything = re.sub(r"'20\d\d-\d\d-\d\d[^']*'", "'1970-01-01'", window[0])
+    assert everything != window[0]
+    assert vm_steps(seeded_db, window[0]) * 10 < vm_steps(seeded_db, everything)
