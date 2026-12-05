@@ -12,8 +12,8 @@ import {
   ReferenceLine
 } from 'recharts'
 import './WeatherChart.css'
-
-const API_BASE_URL = '/api'
+import { fetchJson } from '../api'
+import { chartRows, weatherStats, tempDomain, formatDegrees } from '../weather'
 
 function WeatherChart({ timeRange, onTimeRangeChange }) {
   const [weatherHistory, setWeatherHistory] = useState([])
@@ -28,71 +28,14 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
 
   const fetchWeatherHistory = async (hours) => {
     try {
-      const response = await fetch(`${API_BASE_URL}/weather/history?hours=${hours}`)
-      if (!response.ok) return
-
-      const data = await response.json()
-
-      // Process data for charting
-      const chartData = data
-        .filter(d => d.station_type === 'base')
-        .map(d => {
-          const date = new Date(d.recorded_at + 'Z')
-          // Format time based on range
-          let timeLabel
-          if (hours <= 24) {
-            // Show time for 24h view
-            timeLabel = date.toLocaleTimeString('en-US', {
-              hour: 'numeric',
-              minute: '2-digit'
-            })
-          } else {
-            // Show date for longer ranges
-            timeLabel = date.toLocaleDateString('en-US', {
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric'
-            })
-          }
-
-          return {
-            time: timeLabel,
-            temp: d.temperature_f,
-            snow: d.snow_accum_inches || 0,
-            depth: d.snow_depth_inches,
-            timestamp: date.getTime()
-          }
-        })
-        .sort((a, b) => a.timestamp - b.timestamp)
-
-      setWeatherHistory(chartData)
-
-      // Calculate stats
-      if (data.length > 0) {
-        const latest = data[data.length - 1]
-
-        // Get data points for different time ranges
-        const now = Date.now()
-        const last24h = data.filter(d => new Date(d.recorded_at + 'Z').getTime() > now - 24 * 60 * 60 * 1000)
-        const last3d = data.filter(d => new Date(d.recorded_at + 'Z').getTime() > now - 3 * 24 * 60 * 60 * 1000)
-        const last7d = data.filter(d => new Date(d.recorded_at + 'Z').getTime() > now - 7 * 24 * 60 * 60 * 1000)
-
-        setStats({
-          since4pm: latest.snow_accum_inches || 0,
-          density: latest.snow_density,
-          last24h: Math.max(...last24h.map(d => d.snow_accum_inches || 0)),
-          last3d: Math.max(...last3d.map(d => d.snow_accum_inches || 0)),
-          last7d: Math.max(...last7d.map(d => d.snow_accum_inches || 0)),
-          currentDepth: latest.snow_depth_inches,
-          currentTemp: latest.temperature_f
-        })
-      }
-
-      setLoading(false)
+      const data = await fetchJson(`/weather/history?hours=${hours}`)
+      setWeatherHistory(chartRows(data, hours))
+      setStats(weatherStats(data, Date.now()))
     } catch (err) {
+      // Keep what is on screen; the next refresh tries again
       console.error('Error fetching weather history:', err)
-      setLoading(false)
     }
+    setLoading(false)
   }
 
   if (loading) {
@@ -154,6 +97,12 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
                 )}
               </span>
             </div>
+            {stats.rainSince4pm > 0 && (
+              <div className="stat">
+                <span className="stat-label">Rain since 4pm:</span>
+                <span className="stat-value">{stats.rainSince4pm.toFixed(2)}"</span>
+              </div>
+            )}
             <div className="stat">
               <span className="stat-label">24h:</span>
               <span className="stat-value">{stats.last24h.toFixed(1)}"</span>
@@ -179,7 +128,7 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
       </div>
 
       <ResponsiveContainer width="100%" height={300}>
-        <ComposedChart data={weatherHistory} margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
+        <ComposedChart data={weatherHistory} margin={{ top: 20, right: 20, left: 0, bottom: 20 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
           <XAxis
             dataKey="time"
@@ -190,12 +139,15 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
             yAxisId="temp"
             orientation="left"
             label={{ value: 'Temperature (°F)', angle: -90, position: 'insideLeft' }}
-            domain={['dataMin - 5', 'dataMax + 5']}
+            domain={tempDomain}
+            allowDecimals={false}
+            tickFormatter={formatDegrees}
           />
           <YAxis
             yAxisId="snow"
             orientation="right"
-            label={{ value: 'Snow Accum (inches)', angle: 90, position: 'insideRight' }}
+            width={70}
+            label={{ value: 'Snow Accum (inches)', angle: 90, position: 'insideRight', dy: 60 }}
             domain={[0, 'auto']}
           />
           <Tooltip content={<CustomTooltip />} />

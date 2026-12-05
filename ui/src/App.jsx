@@ -1,10 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import StatusCard from './components/StatusCard'
 import SegmentChart from './components/SegmentChart'
 import WeatherChart from './components/WeatherChart'
 import './App.css'
-
-const API_BASE_URL = '/api'
+import { fetchJson } from './api'
 
 function App() {
   const [routes, setRoutes] = useState([])
@@ -15,6 +14,8 @@ function App() {
   const [timeRange, setTimeRange] = useState(24) // hours
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  // Once the cards have shown data, a failed refresh keeps it instead of an error page
+  const statusShown = useRef(false)
 
   // Fetch routes on mount
   useEffect(() => {
@@ -39,9 +40,7 @@ function App() {
 
   const fetchRoutes = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/routes`)
-      if (!response.ok) throw new Error('Failed to fetch routes')
-      const data = await response.json()
+      const data = await fetchJson('/routes')
       setRoutes(data)
 
       // Auto-select Stevens Pass eastbound route by default
@@ -51,46 +50,38 @@ function App() {
       }
     } catch (err) {
       console.error('Error fetching routes:', err)
-      setError(err.message)
+      setError('Failed to fetch routes')
     }
   }
 
   const fetchCurrentStatus = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/current`)
-      if (!response.ok) throw new Error('Failed to fetch current status')
-      const data = await response.json()
+      const data = await fetchJson('/current')
       setCurrentStatus(data)
+      statusShown.current = true
       setLoading(false)
     } catch (err) {
       console.error('Error fetching current status:', err)
-      setError(err.message)
+      if (!statusShown.current) setError('Failed to fetch current status')
       setLoading(false)
     }
   }
 
   const fetchSegments = async (routeId, hours) => {
     try {
-      const response = await fetch(`${API_BASE_URL}/segments/${routeId}?hours=${hours}`)
-      if (!response.ok) throw new Error('Failed to fetch segments')
-      const data = await response.json()
+      const data = await fetchJson(`/segments/${routeId}?hours=${hours}`)
 
       // Reverse to show oldest first for chart
       setSegmentData(data.reverse())
     } catch (err) {
+      // Keep the chart that is shown; the route cards still work without it
       console.error('Error fetching segments:', err)
-      setError(err.message)
     }
   }
 
   const fetchWeather = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/weather/current`)
-      if (!response.ok) {
-        console.warn('Weather data not available')
-        return
-      }
-      const data = await response.json()
+      const data = await fetchJson('/weather/current')
       setWeatherData(data)
     } catch (err) {
       console.error('Error fetching weather:', err)

@@ -77,19 +77,20 @@ def allowed(rules, url):
 
 
 def first_load_api_urls():
-    """Every fetch() URL in ui/src, with its ${...} placeholders filled in."""
+    """Every fetchJson() URL in ui/src (src/api.js puts /api in front), with its ${...}
+    placeholders filled in."""
     urls, calls = [], 0
     sources = (p for p in (UI / "src").rglob("*") if p.suffix in (".js", ".jsx", ".ts", ".tsx"))
     for src in sorted(sources):
         text = src.read_text()
-        calls += len(re.findall(r"\bfetch\(", text))
-        for template in re.findall(r"fetch\(`\$\{API_BASE_URL\}(/[^`]*)`", text):
+        calls += len(re.findall(r"(?<!function )\bfetchJson\(", text))
+        for _, template in re.findall(r"\bfetchJson\((['`])(/[^'`]*)\1", text):
             def fill(m):
                 assert m.group(1) in SAMPLE_ARGS, f"{src.name}: no sample value for ${{{m.group(1)}}}"
                 return SAMPLE_ARGS[m.group(1)]
             urls.append("/api" + re.sub(r"\$\{(\w+)\}", fill, template))
-    # A fetch written another way would slip past the regex: count them all.
-    assert calls == len(urls), f"{calls} fetch() calls in ui/src, {len(urls)} parsed"
+    # A call written another way would slip past the regex: count them all.
+    assert calls == len(urls), f"{calls} fetchJson() calls in ui/src, {len(urls)} parsed"
     return urls
 
 

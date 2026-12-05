@@ -1,0 +1,70 @@
+// The Snow Report's data: rows from /api/weather/history placed on measurement time.
+// recorded_at is when our poller ran; measured_at is when SNOTEL measured, which can be an
+// hour or more earlier, so the chart and the 24h/3d/7d stats use measured_at.
+
+// SNOTEL's measured_at is the station's local standard time, UTC-8 all year.
+const STATION_UTC_OFFSET = '-08:00'
+const MEASURED_AT = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::(\d{2}))?)?$/
+
+// measured_at ('YYYY-MM-DD HH:MM', with ':SS', or date-only) as epoch ms; NaN if unreadable.
+export function measuredTimeMs(measuredAt) {
+  const m = MEASURED_AT.exec(measuredAt ?? '')
+  if (!m) return NaN
+  return Date.parse(`${m[1]}T${m[2] ?? '00:00'}:${m[3] ?? '00'}${STATION_UTC_OFFSET}`)
+}
+
+// The chart's points, oldest first: one per measured hour of the base station.
+export function chartRows(data, hours) {
+  return data
+    .filter(d => d.station_type === 'base')
+    .map(d => ({ d, timestamp: measuredTimeMs(d.measured_at) }))
+    .filter(({ timestamp }) => Number.isFinite(timestamp))
+    .map(({ d, timestamp }) => {
+      const date = new Date(timestamp)
+      const time = hours <= 24
+        ? date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+        : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' })
+      return {
+        time,
+        temp: d.temperature_f,
+        snow: d.snow_accum_inches || 0,
+        depth: d.snow_depth_inches,
+        timestamp
+      }
+    })
+    .sort((a, b) => a.timestamp - b.timestamp)
+}
+
+const HOUR_MS = 60 * 60 * 1000
+
+// The summary row. Each current value comes from the newest row that has it: a row can lack
+// one reading when the station has not reported it for that hour yet.
+export function weatherStats(data, nowMs) {
+  if (data.length === 0) return null
+  const rows = [...data].sort((a, b) => measuredTimeMs(a.measured_at) - measuredTimeMs(b.measured_at))
+  const newestWith = key => {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i][key] != null) return rows[i]
+    }
+    return null
+  }
+  const mostSnowWithin = hours => Math.max(0, ...rows
+    .filter(d => measuredTimeMs(d.measured_at) > nowMs - hours * HOUR_MS)
+    .map(d => d.snow_accum_inches || 0))
+  const accum = newestWith('snow_accum_inches')
+  return {
+    since4pm: accum?.snow_accum_inches ?? 0,
+    density: accum?.snow_density ?? null,
+    rainSince4pm: accum?.rain_accum_inches ?? null,
+    last24h: mostSnowWithin(24),
+    last3d: mostSnowWithin(72),
+    last7d: mostSnowWithin(168),
+    currentDepth: newestWith('snow_depth_inches')?.snow_depth_inches ?? null,
+    currentTemp: newestWith('temperature_f')?.temperature_f ?? null
+  }
+}
+
+// The temperature axis: whole degrees, 5 below and above the data. Recharts' own
+// 'dataMin - 5' leaves float noise (30.999997) that the axis prints and clips.
+export const tempDomain = [min => Math.floor(min - 5), max => Math.ceil(max + 5)]
+export const formatDegrees = value => `${Math.round(value)}`
