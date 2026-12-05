@@ -164,3 +164,18 @@ def test_db_write_through_api_connection_fails(full_db, monkeypatch):
         conn.execute("DELETE FROM travel_times")
     conn.close()
     assert sqlite3.connect(full_db).execute("SELECT COUNT(*) FROM travel_times").fetchone() == (1,)
+
+
+def test_python_main_py_listens_on_loopback_only(monkeypatch):
+    """`python main.py` (what setup.sh tells you to run) must not listen on every interface:
+    with no nginx in front, that would publish /internal/health and the unlimited API."""
+    import runpy
+    import types
+    from pathlib import Path
+    calls = []
+    fake = types.ModuleType("uvicorn")
+    fake.run = lambda app, **kwargs: calls.append(kwargs)
+    monkeypatch.setitem(sys.modules, "uvicorn", fake)
+    runpy.run_path(str(Path(__file__).resolve().parents[1] / "main.py"), run_name="__main__")
+    assert len(calls) == 1
+    assert calls[0]["host"] == "127.0.0.1"
