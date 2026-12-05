@@ -213,3 +213,14 @@ def test_index_needs_no_csp_change(head):
     assert head.styled == [] and head.handlers == []
     icon = head.links["icon"]
     assert icon.startswith("/") and (PUBLIC / icon.lstrip("/")).is_file()
+
+
+def test_every_local_file_index_html_links_exists():
+    """A missing icon is answered by the index.html fallback (200 text/html) on every page
+    load. Vite serves ui/ and copies ui/public/ to the site root, so each local href or src
+    in index.html must be a file in one of them."""
+    links = re.findall(r'\b(?:href|src)="(/[^/"][^"]*)"', (UI / "index.html").read_text())
+    missing = [link for link in links
+               if not (PUBLIC / link.lstrip("/")).is_file() and not (UI / link.lstrip("/")).is_file()]
+    assert missing == []
+    assert "/favicon.svg" in links  # the tab icon is linked
