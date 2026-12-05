@@ -299,20 +299,24 @@ ONE_HOUR = {
         snotel(TOBS=[("2026-11-20 21:00", 30.1), ("2026-11-20 22:00", 29.5)],
                PREC=[("2026-11-20 21:00", 20.1), ("2026-11-20 22:00", 20.2)],
                SNWD=[("2026-11-20 20:00", 39.0), ("2026-11-20 21:00", 40.0)]),
-        ("2026-11-20 22:00", 29.5, None, 20.2)),
+        ("2026-11-20 21:00", 30.1, 40.0, 20.1)),
     "temperature an hour behind": (
         snotel(TOBS=[("2026-11-20 20:00", 30.5), ("2026-11-20 21:00", 30.1)],
                PREC=[("2026-11-20 21:00", 20.1), ("2026-11-20 22:00", 20.2)],
                SNWD=[("2026-11-20 21:00", 40.0), ("2026-11-20 22:00", 41.0)]),
-        ("2026-11-20 22:00", None, 41.0, 20.2)),
+        ("2026-11-20 21:00", 30.1, 40.0, 20.1)),
     "a null value at the newest hour": (
         snotel(TOBS=[("2026-11-20 21:00", 30.1), ("2026-11-20 22:00", None)],
                SNWD=[("2026-11-20 21:00", 40.0), ("2026-11-20 22:00", 41.0)]),
-        ("2026-11-20 22:00", None, 41.0, None)),
+        ("2026-11-20 21:00", 30.1, 40.0, None)),
     "values out of date order": (
         snotel(TOBS=[("2026-11-20 22:00", 29.5), ("2026-11-20 21:00", 30.1)],
                SNWD=[("2026-11-20 22:00", 41.0), ("2026-11-20 21:00", 40.0)]),
         ("2026-11-20 22:00", 29.5, 41.0, None)),
+    "an element that stopped reporting hours ago": (
+        snotel(TOBS=[(f"2026-11-20 {h}:00", float(h)) for h in range(16, 23)],
+               SNWD=[("2026-11-20 16:00", 40.0)]),
+        ("2026-11-20 22:00", 22.0, None, None)),
     "every element at the same hour": (  # the positive control: nothing to separate
         snotel(TOBS=[("2026-11-20 21:00", 30.1), ("2026-11-20 22:00", 29.5)],
                PREC=[("2026-11-20 21:00", 20.1), ("2026-11-20 22:00", 20.2)],
@@ -324,7 +328,36 @@ ONE_HOUR = {
 @pytest.mark.parametrize("answer, row", ONE_HOUR.values(), ids=ONE_HOUR.keys())
 def test_a_saved_row_holds_readings_from_one_measurement_hour(poller, db, upstream, answer, row):
     """Each element's own newest value used to go into one row with measured_at from TOBS,
-    so a lagging element put the previous hour's reading under the newest hour."""
+    so a lagging element put the previous hour's reading under the newest hour. Now a row
+    is one hour, the newest that every reporting element has, so a lagging element is not
+    saved as missing either (that row could become the 4 pm baseline and blank the totals)."""
     upstream.answer = Response(200, answer)
     poller.main()
     assert rows(db) == [row]
+
+
+def test_a_poll_before_depth_arrives_does_not_blank_the_4pm_baseline(poller, db, upstream,
+                                                                     monkeypatch):
+    """End to end. A poll in the 16:00 hour sees temperature and precip for 16:00 but depth
+    only up to 15:00; the next poll sees all of 16:00; later, 18:00. A 16:00 row without
+    depth would be picked as the 4 pm baseline (first row of the hour) and every total
+    until the next 4 pm would be null."""
+    hours = lambda *hs: [(f"2026-11-20 {h}:00", v) for h, v in hs]  # noqa: E731
+    upstream.answer = Response(200, snotel(TOBS=hours((15, 30.0), (16, 30.0)),
+                                           PREC=hours((15, 20.0), (16, 20.0)),
+                                           SNWD=hours((15, 39.0))))
+    poller.main()
+    upstream.answer = Response(200, snotel(TOBS=hours((15, 30.0), (16, 30.0)),
+                                           PREC=hours((15, 20.0), (16, 20.0)),
+                                           SNWD=hours((15, 39.0), (16, 40.0))))
+    poller.main()
+    upstream.answer = Response(200, snotel(TOBS=hours((16, 30.0), (17, 29.0), (18, 28.0)),
+                                           PREC=hours((16, 20.0), (17, 20.1), (18, 20.2)),
+                                           SNWD=hours((16, 40.0), (17, 42.0), (18, 43.0))))
+    poller.main()
+    assert all(depth is not None for _, _, depth, _ in rows(db))
+    monkeypatch.setattr(main, "DB_PATH", db)
+    client = TestClient(main.app)
+    newest = client.get("/weather/history?hours=720").json()[-1]
+    assert (newest["measured_at"], newest["snow_accum_inches"]) == ("2026-11-20 18:00", 3.0)
+    assert client.get("/weather/current").json()[0]["snow_accum_inches"] == 3.0

@@ -27,6 +27,24 @@ ELEMENT_FIELDS = {"TOBS": "temperature_f", "PREC": "total_precip_inches",
                   "SNWD": "snow_depth_inches"}
 
 
+# How many of the newest reported hours may pass before a row is saved without an element
+# that has stopped reporting.
+COMPLETE_HOUR_WINDOW = 4
+
+
+def measurement_hour(by_element):
+    """The hour to save, from {field: {date: value}} (fields with at least one value).
+    The newest hour at which every field has a value, so an element that reports a few
+    minutes after the others is not saved as missing; such a row would also be the 4 pm
+    baseline. If no hour among the newest few is complete (an element stopped reporting),
+    the newest hour, with that element left out. None when there is no value at all."""
+    hours = sorted({date for values in by_element.values() for date in values}, reverse=True)
+    for date in hours[:COMPLETE_HOUR_WINDOW]:
+        if all(date in values for values in by_element.values()):
+            return date
+    return hours[0] if hours else None
+
+
 def upstream_is_down(status):
     return status is not None and (status >= 500 or status == 404)
 
@@ -75,20 +93,19 @@ def fetch_snotel_data(station):
             "measured_at": None
         }
 
-        # One row is one measurement hour: every element's value at the newest hour any of
-        # them reported, None where an element has no value for that hour. Taking each
-        # element's own newest value mixed readings from different hours in one row.
+        # One row is one measurement hour: every element's value at that same hour. Taking
+        # each element's own newest value mixed readings from different hours in one row.
         by_element = {}
         for element in station_data.get("data", []):
             field = ELEMENT_FIELDS.get(element["stationElement"]["elementCode"])
             if field:
-                by_element[field] = {v["date"]: v["value"] for v in element.get("values", [])
-                                     if v.get("value") is not None and isinstance(v.get("date"), str)}
-        dates = [date for values in by_element.values() for date in values]
-        if dates:
-            result["measured_at"] = max(dates)
-            for field, values in by_element.items():
-                result[field] = values.get(result["measured_at"])
+                values = {v["date"]: v["value"] for v in element.get("values", [])
+                          if v.get("value") is not None and isinstance(v.get("date"), str)}
+                if values:
+                    by_element[field] = values
+        result["measured_at"] = measurement_hour(by_element)
+        for field, values in by_element.items():
+            result[field] = values.get(result["measured_at"])
 
         return result, upstream
 
