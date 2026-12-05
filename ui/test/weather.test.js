@@ -53,6 +53,33 @@ test('a reading missing from the newest hour comes from the newest hour that has
   assert.equal(stats.currentTemp, 29.5)
 })
 
+test('the since-4pm values never come from before the current 4 pm', () => {
+  const now = Date.parse('2026-12-05T04:00:00Z') // 20:00 PST on 12-04
+  const data = [
+    // yesterday evening's total
+    row('2026-12-03 21:00', '2026-12-04T05:15:00',
+        { snow_accum_inches: 3, rain_accum_inches: 0.1, snow_density: 0.08 }),
+    // today since 4 pm: no total (the 4 pm baseline row is missing, or depth is silent)
+    row('2026-12-04 17:00', '2026-12-05T01:15:00', { snow_accum_inches: null }),
+    row('2026-12-04 20:00', '2026-12-05T04:15:00', { snow_accum_inches: null })
+  ]
+  const stats = weatherStats(data, now)
+  assert.equal(stats.since4pm, 0)
+  assert.equal(stats.rainSince4pm, null)
+  assert.equal(stats.density, null)
+})
+
+test('after midnight the since-4pm values count from yesterday 4 pm', () => {
+  const now = Date.parse('2026-12-05T10:00:00Z') // 02:00 PST on 12-05
+  const data = [
+    row('2026-12-04 15:00', '2026-12-04T23:15:00', { snow_accum_inches: 7 }),
+    row('2026-12-04 23:00', '2026-12-05T07:15:00', { snow_accum_inches: 2 }),
+    row('2026-12-05 02:00', '2026-12-05T10:15:00', { snow_accum_inches: null })
+  ]
+  assert.equal(weatherStats(data, now).since4pm, 2)
+  assert.equal(weatherStats([data[0], data[2]], now).since4pm, 0)
+})
+
 test('no rows inside a window is 0, not -Infinity', () => {
   const stats = weatherStats([row('2026-11-01 10:00', '2026-11-01T18:00:00')],
                              Date.parse('2026-12-05T08:00:00Z'))

@@ -37,6 +37,15 @@ export function chartRows(data, hours) {
 
 const HOUR_MS = 60 * 60 * 1000
 
+// The 4 pm (station time) that the snow totals of a row measured at measuredAt count from:
+// that day's if the row is from 4 pm on, else the day before's.
+function fourPmBaselineMs(measuredAt) {
+  const m = MEASURED_AT.exec(measuredAt ?? '')
+  if (!m) return NaN
+  const fourPm = Date.parse(`${m[1]}T16:00:00${STATION_UTC_OFFSET}`)
+  return measuredTimeMs(measuredAt) >= fourPm ? fourPm : fourPm - 24 * HOUR_MS
+}
+
 // The summary row. Each current value comes from the newest row that has it: a row can lack
 // one reading when the station has not reported it for that hour yet.
 export function weatherStats(data, nowMs) {
@@ -51,7 +60,12 @@ export function weatherStats(data, nowMs) {
   const mostSnowWithin = hours => Math.max(0, ...rows
     .filter(d => measuredTimeMs(d.measured_at) > nowMs - hours * HOUR_MS)
     .map(d => d.snow_accum_inches || 0))
-  const accum = newestWith('snow_accum_inches')
+  // The since-4pm values belong to the newest row's own 4 pm window: a total from before it
+  // (yesterday's, while today's baseline is missing or the depth sensor is silent) is not
+  // shown as today's.
+  const baselineMs = fourPmBaselineMs(rows[rows.length - 1].measured_at)
+  const accum = rows.filter(d => measuredTimeMs(d.measured_at) >= baselineMs)
+    .findLast(d => d.snow_accum_inches != null)
   return {
     since4pm: accum?.snow_accum_inches ?? 0,
     density: accum?.snow_density ?? null,
