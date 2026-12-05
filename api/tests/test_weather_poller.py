@@ -272,7 +272,7 @@ def test_an_outage_seen_by_the_poller_is_degraded_in_health(poller, db, upstream
                      " VALUES ('snotel-791', '2026-11-16 19:00', ?)",
                      ((datetime.now() - timedelta(hours=5)).isoformat(),))
     monkeypatch.setattr(main, "DB_PATH", db)
-    client = TestClient(main.app)
+    client = TestClient(main.app, client=("127.0.0.1", 50000))
 
     upstream.answer = Response(502)
     poller.main()

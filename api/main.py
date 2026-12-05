@@ -1,9 +1,10 @@
 """FastAPI backend for serving travel time data."""
 from bisect import bisect_left, bisect_right
 import calendar
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import ipaddress
 import json
 import os
 import shutil
@@ -319,10 +320,28 @@ def get_health():
                         content={"status": "fail" if failing else "ok"})
 
 
+# Headers a reverse proxy adds. A request carrying one came through nginx, whatever the
+# peer address says (nginx itself connects from 127.0.0.1).
+PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
+def is_local_request(request: Request) -> bool:
+    """True only for a client on this machine talking to the API directly."""
+    if any(h in request.headers for h in PROXY_HEADERS):
+        return False
+    try:
+        return ipaddress.ip_address(request.client.host).is_loopback
+    except (AttributeError, ValueError):
+        return False
+
+
 @app.get("/internal/health")
-def get_internal_health():
+def get_internal_health(request: Request):
     """The same check with the detail: failing and degraded rows, ages, disk, db_error.
-    Meant for 127.0.0.1 only; nginx refuses /api/internal/."""
+    Answers only a loopback client with no proxy headers; anyone else gets the same 404 as
+    an unknown path. nginx also refuses /api/internal/."""
+    if not is_local_request(request):
+        raise HTTPException(status_code=404, detail="Not Found")
     failing, body = check_health()
     return JSONResponse(
         status_code=503 if failing else 200,

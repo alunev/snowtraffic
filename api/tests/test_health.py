@@ -27,6 +27,8 @@ OK_MARKER = '"status":"ok"'
 
 ACTIVE = [r["id"] for r in ROUTES if r["id"] not in ARCHIVED_ROUTES]
 DiskUsage = namedtuple("DiskUsage", "total used free")
+# A client on the box talking to uvicorn directly, as an operator's curl does.
+LOCAL = ("127.0.0.1", 50000)
 
 
 def naive_ago(**kw):
@@ -63,7 +65,7 @@ class Box:
         monkeypatch.setattr(main, "BACKUPS_DIR", self.backups)
         monkeypatch.setattr(main.shutil, "disk_usage",
                             lambda path: DiskUsage(100, self.disk_pct, 100 - self.disk_pct))
-        self.client = TestClient(main.app)
+        self.client = TestClient(main.app, client=LOCAL)
 
     def traffic(self, route_id, recorded_at):
         with sqlite3.connect(self.db) as conn:
@@ -556,3 +558,31 @@ def test_heartbeat_fifo_does_not_hang_health(box):
         signal.signal(signal.SIGALRM, old)
     assert_red(r, body, "weather_poller")
     assert body["weather_poller_error"] == "stamp-weather.json unreadable: not a regular file"
+
+
+@pytest.mark.parametrize("client, headers", [
+    (("203.0.113.9", 50000), {}),                              # a remote address
+    (("testclient", 50000), {}),                               # not an address at all
+    (LOCAL, {"X-Forwarded-For": "203.0.113.9"}),               # nginx's hop from loopback
+    (LOCAL, {"X-Real-IP": "203.0.113.9"}),
+    (LOCAL, {"Forwarded": "for=203.0.113.9"}),
+    (LOCAL, {"X-Forwarded-For": "127.0.0.1"}),                 # a spoofed loopback value
+])
+def test_internal_health_refuses_all_but_a_direct_local_client(box, client, headers):
+    """The app's own guard, not only nginx's: a client that is not loopback, or a request
+    that came through a proxy, gets the same 404 as a path that does not exist."""
+    box.all_fresh()
+    c = TestClient(main.app, client=client)
+    r = c.get("/internal/health", headers=headers)
+    unknown = c.get("/no-such-path", headers=headers)
+    assert (r.status_code, r.json()) == (404, unknown.json()) == (404, {"detail": "Not Found"})
+    # The public answer is not guarded: the uptime check reaches it through nginx.
+    assert c.get("/health", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.53", "::1"])
+def test_internal_health_answers_a_direct_local_client(box, host):
+    box.all_fresh()
+    r = TestClient(main.app, client=(host, 50000)).get("/internal/health")
+    assert r.status_code == 200
+    assert r.json()["failing"] == []
