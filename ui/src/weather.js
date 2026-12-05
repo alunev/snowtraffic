@@ -51,8 +51,9 @@ function fourPmBaselineMs(measuredAt) {
 export function weatherStats(data, nowMs) {
   if (data.length === 0) return null
   const rows = [...data].sort((a, b) => measuredTimeMs(a.measured_at) - measuredTimeMs(b.measured_at))
-  const newestWith = key => {
+  const newestWith = (key, sinceMs = -Infinity) => {
     for (let i = rows.length - 1; i >= 0; i--) {
+      if (measuredTimeMs(rows[i].measured_at) < sinceMs) break
       if (rows[i][key] != null) return rows[i]
     }
     return null
@@ -64,8 +65,7 @@ export function weatherStats(data, nowMs) {
   // (yesterday's, while today's baseline is missing or the depth sensor is silent) is not
   // shown as today's.
   const baselineMs = fourPmBaselineMs(rows[rows.length - 1].measured_at)
-  const accum = rows.filter(d => measuredTimeMs(d.measured_at) >= baselineMs)
-    .findLast(d => d.snow_accum_inches != null)
+  const accum = Number.isFinite(baselineMs) ? newestWith('snow_accum_inches', baselineMs) : null
   return {
     since4pm: accum?.snow_accum_inches ?? 0,
     density: accum?.snow_density ?? null,
