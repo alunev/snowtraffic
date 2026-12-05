@@ -74,6 +74,42 @@ def database_unavailable(request: Request, exc: sqlite3.Error):
                         content={"detail": "Database temporarily unavailable"})
 
 
+# Headers a reverse proxy adds. A request carrying one came through nginx, whatever the
+# peer address says (nginx itself connects from 127.0.0.1).
+PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
+def is_local_request(request: Request) -> bool:
+    """True only for a client on this machine talking to the API directly."""
+    if any(h in request.headers for h in PROXY_HEADERS):
+        return False
+    try:
+        return ipaddress.ip_address(request.client.host).is_loopback
+    except (AttributeError, ValueError):
+        return False
+
+
+class LocalOnlyInternalPaths:
+    """Every /internal/ path answers only a direct local client; anyone else gets the same
+    404 as a path that does not exist. In the app, so it holds without nginx's own block.
+    A middleware rather than a Request argument on the route: a route that takes the raw
+    Request counts as reading query args (tests/test_query_params.py)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http" and scope["path"].startswith("/internal/")
+                and not is_local_request(Request(scope))):
+            response = JSONResponse(status_code=404, content={"detail": "Not Found"})
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(LocalOnlyInternalPaths)
+
+
 # Models
 class TravelTimeRecord(BaseModel):
     """Single travel time record."""
@@ -329,28 +365,11 @@ def get_health():
                         content={"status": "fail" if failing else "ok"})
 
 
-# Headers a reverse proxy adds. A request carrying one came through nginx, whatever the
-# peer address says (nginx itself connects from 127.0.0.1).
-PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
-
-
-def is_local_request(request: Request) -> bool:
-    """True only for a client on this machine talking to the API directly."""
-    if any(h in request.headers for h in PROXY_HEADERS):
-        return False
-    try:
-        return ipaddress.ip_address(request.client.host).is_loopback
-    except (AttributeError, ValueError):
-        return False
-
-
 @app.get("/internal/health")
-def get_internal_health(request: Request):
+def get_internal_health():
     """The same check with the detail: failing and degraded rows, ages, disk, db_error.
-    Answers only a loopback client with no proxy headers; anyone else gets the same 404 as
-    an unknown path. nginx also refuses /api/internal/."""
-    if not is_local_request(request):
-        raise HTTPException(status_code=404, detail="Not Found")
+    LocalOnlyInternalPaths answers it only for a direct local client; nginx also refuses
+    /api/internal/."""
     failing, body = check_health()
     return JSONResponse(
         status_code=503 if failing else 200,
