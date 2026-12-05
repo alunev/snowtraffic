@@ -2,7 +2,7 @@
 # Repo gate: run the API test suite. Exits non-zero if any test fails.
 # Bootstraps api/venv (gitignored) from api/requirements-test.txt: the API's and the
 # pollers' production locks plus the test runners, every line hash-pinned.
-# The real Google Maps test skips unless GOOGLE_MAPS_API_KEY is set.
+# The billed real Google Maps tests are deselected by pytest.ini; -m real_google runs them.
 set -euo pipefail
 
 cd "$(dirname "$0")/../api"

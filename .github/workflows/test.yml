@@ -9,15 +9,16 @@ on:
 permissions:
   contents: read
 
+# Actions are pinned by commit SHA (a tag can be moved); Dependabot keeps the pins current.
 jobs:
   test:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
 
@@ -30,3 +31,34 @@ jobs:
         run: |
           cd api
           pytest -v
+
+  ui:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install (no install scripts)
+        run: |
+          cd ui
+          npm ci --ignore-scripts
+
+      - name: Build
+        run: |
+          cd ui
+          npm run build
+
+      - name: Unit tests
+        run: |
+          cd ui
+          npm test
+
+      - name: Audit what ships
+        run: |
+          cd ui
+          npm audit --omit=dev
