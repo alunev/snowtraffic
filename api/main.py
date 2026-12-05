@@ -65,6 +65,15 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(sqlite3.Error)
+def database_unavailable(request: Request, exc: sqlite3.Error):
+    """A database the API cannot read, e.g. a hot journal left by a killed poller, which a
+    read-only connection cannot roll back (the next poller run does): a JSON 503 the
+    browser may retry, not a bare 500. The error text stays out of the public answer."""
+    return JSONResponse(status_code=503, headers={"Retry-After": "60"},
+                        content={"detail": "Database temporarily unavailable"})
+
+
 # Models
 class TravelTimeRecord(BaseModel):
     """Single travel time record."""

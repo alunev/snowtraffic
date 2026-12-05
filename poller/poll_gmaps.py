@@ -4,6 +4,7 @@ import requests
 import sqlite3
 from datetime import datetime
 from config import GOOGLE_MAPS_API_KEY, DB_PATH, ROUTES, ARCHIVED_ROUTES
+from db_open import roll_back_hot_journal
 
 # Google's durations are whole seconds as text, e.g. "5400s"
 DURATION_SHAPE = re.compile(r"[0-9]+s")
@@ -240,6 +241,7 @@ def save_to_database(routes):
 def main():
     """Main polling function."""
     print(f"[{datetime.now().isoformat()}] Starting Google Maps Routes API poll...")
+    roll_back_hot_journal(DB_PATH)
 
     # Fetch all routes
     routes = fetch_travel_times()

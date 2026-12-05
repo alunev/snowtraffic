@@ -8,6 +8,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from config import DB_PATH, AWDB_API_URL, WEATHER_STATIONS
+from db_open import roll_back_hot_journal
 
 # Written on every run, next to traffic.db; the API's /health reads it (0644, through "other").
 # The name must never match the nightly backup sweep's traffic*.db*.
@@ -203,6 +204,7 @@ def save_to_database(weather_data):
 def main():
     """Main weather polling function."""
     print(f"[{datetime.now().isoformat()}] Starting weather data poll...")
+    roll_back_hot_journal(DB_PATH)
 
     records_saved = 0
     # Stays "nothing fetched" if no station is polled: /health reads that as our failure
