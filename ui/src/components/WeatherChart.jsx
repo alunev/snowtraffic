@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ComposedChart,
   Bar,
@@ -12,13 +12,14 @@ import {
   ReferenceLine
 } from 'recharts'
 import './WeatherChart.css'
-import { fetchJson } from '../api'
+import { fetchJson, requestSequence } from '../api'
 import { chartRows, weatherStats, tempDomain, formatDegrees } from '../weather'
 
 function WeatherChart({ timeRange, onTimeRangeChange }) {
   const [weatherHistory, setWeatherHistory] = useState([])
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
+  const startRequest = useRef(requestSequence()).current
 
   useEffect(() => {
     fetchWeatherHistory(timeRange)
@@ -27,8 +28,10 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
   }, [timeRange])
 
   const fetchWeatherHistory = async (hours) => {
+    const isNewest = startRequest()
     try {
       const data = await fetchJson(`/weather/history?hours=${hours}`)
+      if (!isNewest()) return
       setWeatherHistory(chartRows(data, hours))
       setStats(weatherStats(data, Date.now()))
     } catch (err) {

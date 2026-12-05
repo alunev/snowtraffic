@@ -3,7 +3,7 @@ import StatusCard from './components/StatusCard'
 import SegmentChart from './components/SegmentChart'
 import WeatherChart from './components/WeatherChart'
 import './App.css'
-import { fetchJson } from './api'
+import { fetchJson, requestSequence } from './api'
 
 function App() {
   const [routes, setRoutes] = useState([])
@@ -16,6 +16,7 @@ function App() {
   const [error, setError] = useState(null)
   // Once the cards have shown data, a failed refresh keeps it instead of an error page
   const statusShown = useRef(false)
+  const startSegmentsRequest = useRef(requestSequence()).current
 
   // Fetch routes on mount
   useEffect(() => {
@@ -68,8 +69,10 @@ function App() {
   }
 
   const fetchSegments = async (routeId, hours) => {
+    const isNewest = startSegmentsRequest()
     try {
       const data = await fetchJson(`/segments/${routeId}?hours=${hours}`)
+      if (!isNewest()) return
 
       // Reverse to show oldest first for chart
       setSegmentData(data.reverse())

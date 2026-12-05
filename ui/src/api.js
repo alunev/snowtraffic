@@ -37,3 +37,15 @@ export async function fetchJson(path, { fetchImpl = fetch, sleep = wait } = {}) 
     await sleep(retryDelayMs(response.headers.get('Retry-After'), attempt))
   }
 }
+
+// For a view that refetches when its inputs change: call the returned function when a request
+// starts; the function it gives back says whether that request is still the newest. With
+// retries a request can take a minute, so an older answer must not replace a newer one
+// (24 Hours still retrying after a click on 7 Days).
+export function requestSequence() {
+  let newest = 0
+  return () => {
+    const id = ++newest
+    return () => id === newest
+  }
+}

@@ -58,3 +58,21 @@ test('a long or unreadable Retry-After is capped or ignored', () => {
   assert.equal(retryDelayMs(null, 0), 2000)
   assert.equal(retryDelayMs('0', 0), 0)
 })
+
+test('an older request that finishes last is not applied', async () => {
+  const start = (await import('../src/api.js')).requestSequence()
+  let release24h
+  const slow24h = new Promise(resolve => { release24h = resolve })
+  const shown = []
+  const load = async (label, answer) => {
+    const isNewest = start()
+    const data = await answer
+    if (isNewest()) shown.push(data)
+    return label
+  }
+  const first = load('24h', slow24h)            // retrying after a 429
+  await load('7d', Promise.resolve('7 days'))   // the user clicked 7 Days meanwhile
+  release24h('24 hours')
+  await first
+  assert.deepEqual(shown, ['7 days'])
+})
