@@ -284,3 +284,47 @@ def test_an_outage_seen_by_the_poller_is_degraded_in_health(poller, db, upstream
     poller.main()
     body = client.get("/internal/health").json()
     assert "weather" in body["failing"]
+
+
+def snotel(**elements):
+    """An AWDB answer: element code -> [(date, value), ...]."""
+    return [{"stationTriplet": "791:WA:SNTL", "data": [
+        {"stationElement": {"elementCode": code},
+         "values": [{"date": d, "value": v} for d, v in values]}
+        for code, values in elements.items()]}]
+
+
+ONE_HOUR = {
+    "depth an hour behind": (
+        snotel(TOBS=[("2026-11-20 21:00", 30.1), ("2026-11-20 22:00", 29.5)],
+               PREC=[("2026-11-20 21:00", 20.1), ("2026-11-20 22:00", 20.2)],
+               SNWD=[("2026-11-20 20:00", 39.0), ("2026-11-20 21:00", 40.0)]),
+        ("2026-11-20 22:00", 29.5, None, 20.2)),
+    "temperature an hour behind": (
+        snotel(TOBS=[("2026-11-20 20:00", 30.5), ("2026-11-20 21:00", 30.1)],
+               PREC=[("2026-11-20 21:00", 20.1), ("2026-11-20 22:00", 20.2)],
+               SNWD=[("2026-11-20 21:00", 40.0), ("2026-11-20 22:00", 41.0)]),
+        ("2026-11-20 22:00", None, 41.0, 20.2)),
+    "a null value at the newest hour": (
+        snotel(TOBS=[("2026-11-20 21:00", 30.1), ("2026-11-20 22:00", None)],
+               SNWD=[("2026-11-20 21:00", 40.0), ("2026-11-20 22:00", 41.0)]),
+        ("2026-11-20 22:00", None, 41.0, None)),
+    "values out of date order": (
+        snotel(TOBS=[("2026-11-20 22:00", 29.5), ("2026-11-20 21:00", 30.1)],
+               SNWD=[("2026-11-20 22:00", 41.0), ("2026-11-20 21:00", 40.0)]),
+        ("2026-11-20 22:00", 29.5, 41.0, None)),
+    "every element at the same hour": (  # the positive control: nothing to separate
+        snotel(TOBS=[("2026-11-20 21:00", 30.1), ("2026-11-20 22:00", 29.5)],
+               PREC=[("2026-11-20 21:00", 20.1), ("2026-11-20 22:00", 20.2)],
+               SNWD=[("2026-11-20 21:00", 40.0), ("2026-11-20 22:00", 41.0)]),
+        ("2026-11-20 22:00", 29.5, 41.0, 20.2)),
+}
+
+
+@pytest.mark.parametrize("answer, row", ONE_HOUR.values(), ids=ONE_HOUR.keys())
+def test_a_saved_row_holds_readings_from_one_measurement_hour(poller, db, upstream, answer, row):
+    """Each element's own newest value used to go into one row with measured_at from TOBS,
+    so a lagging element put the previous hour's reading under the newest hour."""
+    upstream.answer = Response(200, answer)
+    poller.main()
+    assert rows(db) == [row]

@@ -39,6 +39,10 @@ OFFBOX_MAX_AGE_H = 36      # the off-box stamp is only rewritten after a verifie
 WEATHER_POLLER_MAX_AGE_MIN = 60  # the weather poller's stamp, rewritten every */15 run
 WEATHER_POLLER_SKEW_MIN = 5      # a stamp further in the future than this is not fresh
 
+# SNOTEL's measured_at is the station's local standard time, UTC-8 all year (the AWDB
+# station record's dataTimeZone is -8.0; there is no daylight saving in it).
+SNOTEL_TZ = timezone(timedelta(hours=-8))
+
 # Query caps: 30 days (the UI's largest view) and 5000 rows per request
 MAX_HOURS = 720
 MAX_LIMIT = 5000
@@ -161,6 +165,11 @@ def get_db_connection():
         )
     # Read-only: the API never writes; the pollers own the database
     return sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True)
+
+
+def snotel_now() -> datetime:
+    """Now on the SNOTEL station clock, naive like the measured_at it is compared with."""
+    return datetime.now(SNOTEL_TZ).replace(tzinfo=None)
 
 
 def require_active_route(route_id: str):
@@ -751,10 +760,10 @@ def get_weather_history(
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # The cutoff is built in Python in the pollers' format (datetime.now().isoformat(), with a
-    # 'T'), as /segments does. SQLite's datetime('now') has a space, which sorts before 'T', so
-    # comparing against it let in every row of the cutoff's date: up to 48 h for hours=24.
-    cutoff = datetime.now() - timedelta(hours=hours)
+    # The window is on measurement time, not poll time: a poll can store an hour that is
+    # already old. measured_at is SNOTEL station time; datetime() reads its three stored
+    # shapes ('YYYY-MM-DD HH:MM', with ':SS', date-only) as one, so the text compares exactly.
+    cutoff = (snotel_now() - timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M:%S')
 
     # Get raw weather data for the requested time period, grouped by measured_at to dedupe
     cursor.execute("""
@@ -770,11 +779,11 @@ def get_weather_history(
         FROM weather_data
         WHERE station_id = ?
         AND measured_at IS NOT NULL
-        AND recorded_at >= ?
+        AND datetime(measured_at) >= ?
         GROUP BY station_id, measured_at
         ORDER BY measured_at ASC
         LIMIT ?
-    """, (station_id, cutoff.isoformat(), limit))
+    """, (station_id, cutoff, limit))
 
     raw_data = cursor.fetchall()
 

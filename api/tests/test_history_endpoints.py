@@ -5,13 +5,14 @@ The reference is tests/old_impl.py, a verbatim copy of the old per-timestamp end
 Both apps read the same seeded database. Two behaviour changes since,
 so the golden comparison asks the old loop for what the new code should now return:
 - /segments defaults to limit=5000 (was 1000), so the old loop is asked with limit=5000.
-- /weather/history's window is honest: hours=24 is the last 24 h of recorded_at, where the
-  old text comparison let in every row of the cutoff's date. The old loop is asked for a
-  wider window and its rows are cut at the honest cutoff, then the limit applied."""
+- /weather/history's window is honest and on measurement time: hours=24 is the last 24 h of
+  measured_at on the station clock (UTC-8), where the old loop compared poll times as text
+  and let in every row of the cutoff's date. The old loop is asked for a wider window and
+  its rows are cut at the honest cutoff, then the limit applied."""
 import hashlib
 import re
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,14 +25,17 @@ from tests import seeded
 
 NOW = datetime.now().replace(microsecond=0)
 STATEMENT_BUDGET = 3
+# The station clock the fixture writes measured_at in: 8 h behind the box, which is on UTC
+STATION_NOW = NOW - timedelta(hours=8)
 
 
 class Frozen(datetime):
-    """datetime with now() pinned, so the old and new cutoffs are the same instant."""
+    """datetime with now() pinned, so the old and new cutoffs are the same instant. NOW is the
+    box's clock, which is UTC as in production; now(tz) is that instant in tz."""
 
     @classmethod
     def now(cls, tz=None):
-        return NOW
+        return NOW if tz is None else NOW.replace(tzinfo=timezone.utc).astimezone(tz)
 
 
 @pytest.fixture(params=[1, 2, 3], ids=lambda s: f"seed{s}")
@@ -93,9 +97,8 @@ def test_segments_same_bytes_as_the_old_loop(seeded_db, new, old, url):
 
 def honest_from_old(old, url):
     """What /weather/history should answer for `url`: the old loop's rows over a window 48 h
-    wider (a superset whatever the box's timezone), cut at the honest cutoff on recorded_at,
-    then the limit. Each row is a measured_at group, and MAX(recorded_at) decides whether the
-    group has a row inside the window, so the cut is exact."""
+    wider (a superset whatever the box's timezone: a row is polled after it is measured), cut
+    at the honest cutoff on measured_at, then the limit. Each row is a measured_at group."""
     q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
     hours, limit = int(q.pop("hours", 24)), int(q.pop("limit", 5000))
     q.update(hours=str(hours + 48), limit="5000")
@@ -103,8 +106,8 @@ def honest_from_old(old, url):
     assert want.status_code == 200, want.text
     rows = want.json()
     assert len(rows) < 5000  # the wide ask was not itself truncated
-    cutoff = NOW - timedelta(hours=hours)
-    return [r for r in rows if datetime.fromisoformat(r["recorded_at"]) >= cutoff][:limit]
+    cutoff = STATION_NOW - timedelta(hours=hours)
+    return [r for r in rows if datetime.fromisoformat(r["measured_at"]) >= cutoff][:limit]
 
 
 @pytest.mark.parametrize("url", WEATHER_QUERIES)
@@ -129,38 +132,46 @@ def test_segments_default_is_the_whole_30_day_window(seeded_db, new):
 
 
 def window_errors(client, db_path, hours):
-    """Compare /weather/history?hours=N with the rows whose recorded_at, read as a datetime,
-    is within N hours of NOW. Returns what differs (empty when the window is honest)."""
-    cutoff = NOW - timedelta(hours=hours)
+    """Compare /weather/history?hours=N with the rows whose measured_at, read as a datetime,
+    is within N hours of the station's now. Returns what differs (empty when it is honest)."""
+    cutoff = STATION_NOW - timedelta(hours=hours)
     conn = sqlite3.connect(db_path)
-    rows = conn.execute("SELECT measured_at, recorded_at FROM weather_data"
+    rows = conn.execute("SELECT measured_at FROM weather_data"
                         " WHERE station_id = 'snotel-791' AND measured_at IS NOT NULL").fetchall()
     conn.close()
-    want = {m for m, rec in rows if datetime.fromisoformat(rec) >= cutoff}
+    want = {m for (m,) in rows if datetime.fromisoformat(m) >= cutoff}
     got = client.get(f"/weather/history?hours={hours}").json()
-    errors = [f"{r['measured_at']} recorded {r['recorded_at']} is before the cutoff {cutoff}"
-              for r in got if datetime.fromisoformat(r["recorded_at"]) < cutoff]
+    errors = [f"{r['measured_at']} (polled {r['recorded_at']}) is before the cutoff {cutoff}"
+              for r in got if datetime.fromisoformat(r["measured_at"]) < cutoff]
     missing = want - {r["measured_at"] for r in got}
     if missing:
         errors.append(f"{len(missing)} groups inside the window are missing")
     return errors
 
 
-@pytest.fixture
-def leak_row(seeded_db):
-    """A row recorded one second before the 24 h cutoff, on the cutoff's own date: the old
-    'T' vs ' ' text comparison lets it in, an honest window never does."""
-    cutoff = NOW - timedelta(hours=24)
-    rec = cutoff - timedelta(seconds=1)
-    assert rec.date() == cutoff.date()  # else this fixture cannot plant the case
-    conn = sqlite3.connect(seeded_db)
+def plant(db_path, measured, recorded):
+    conn = sqlite3.connect(db_path)
     conn.execute("INSERT INTO weather_data (station_id, station_name, station_elevation,"
                  " station_type, temperature_f, snow_depth_inches, total_precip_inches,"
                  " measured_at, recorded_at) VALUES (?, ?, ?, ?, 30.0, 40.0, 20.0, ?, ?)",
-                 (*seeded.STATION, (rec - timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:07"),
-                  rec.isoformat()))
+                 (*seeded.STATION, measured, recorded.isoformat()))
     conn.commit()
     conn.close()
+
+
+@pytest.fixture
+def leak_row(seeded_db):
+    """Rows at the edges of the 24 h window. A late poll: measured a minute before the cutoff,
+    polled an hour ago, so a window on poll time lets it in. Old text comparison edges:
+    measured one second before the cutoff on the cutoff's own date, and one second after it,
+    with seconds (each is its own measured_at group)."""
+    cutoff = STATION_NOW - timedelta(hours=24)
+    plant(seeded_db, (cutoff - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S"),
+          NOW - timedelta(hours=1))
+    plant(seeded_db, (cutoff - timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"),
+          cutoff - timedelta(seconds=1) + timedelta(hours=8))
+    plant(seeded_db, (cutoff + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"),
+          cutoff + timedelta(seconds=1) + timedelta(hours=8))
     return seeded_db
 
 
@@ -169,29 +180,11 @@ def test_weather_history_window_is_honest(leak_row, new, hours):
     assert window_errors(new, leak_row, hours) == []
 
 
-def test_window_check_sees_the_old_comparison(leak_row, old):
-    """Positive control: the same check on the old loop finds its window wrong. The old loop
-    compares local recorded_at text with SQLite's UTC datetime('now', '-24 hours'). When that
-    falls on or before the local cutoff's date, the 'T' vs ' ' comparison lets in the planted
-    row from before the cutoff. When UTC is already on a later date (a box behind UTC, in the
-    evening) it drops rows inside the window instead: a row planted one second after the
-    cutoff shows that at any hour."""
-    cutoff = NOW - timedelta(hours=24)
-    inside = cutoff + timedelta(seconds=1)
-    conn = sqlite3.connect(leak_row)
-    conn.execute("INSERT INTO weather_data (station_id, station_name, station_elevation,"
-                 " station_type, temperature_f, snow_depth_inches, total_precip_inches,"
-                 " measured_at, recorded_at) VALUES (?, ?, ?, ?, 30.0, 40.0, 20.0, ?, ?)",
-                 (*seeded.STATION, (inside - timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:09"),
-                  inside.isoformat()))
-    conn.commit()
-    utc_cutoff_date = conn.execute("SELECT date('now', '-24 hours')").fetchone()[0]
-    conn.close()
+def test_window_check_sees_a_window_on_poll_time(leak_row, old):
+    """Positive control: the same check on the old loop, which windows on recorded_at (poll
+    time), finds the late poll's row from before the cutoff."""
     errors = window_errors(old, leak_row, 24)
-    if utc_cutoff_date > cutoff.date().isoformat():
-        assert any("inside the window are missing" in e for e in errors), errors
-    else:
-        assert any("before the cutoff" in e for e in errors), errors
+    assert any("before the cutoff" in e for e in errors), errors
 
 
 def test_fixture_exercises_the_edges(seeded_db, new):

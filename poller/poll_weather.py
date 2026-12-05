@@ -22,6 +22,11 @@ UNREACHABLE = (requests.exceptions.ConnectionError, requests.exceptions.Timeout,
                requests.exceptions.ChunkedEncodingError)
 
 
+# SNOTEL element codes and the reading fields they fill
+ELEMENT_FIELDS = {"TOBS": "temperature_f", "PREC": "total_precip_inches",
+                  "SNWD": "snow_depth_inches"}
+
+
 def upstream_is_down(status):
     return status is not None and (status >= 500 or status == 404)
 
@@ -70,34 +75,20 @@ def fetch_snotel_data(station):
             "measured_at": None
         }
 
+        # One row is one measurement hour: every element's value at the newest hour any of
+        # them reported, None where an element has no value for that hour. Taking each
+        # element's own newest value mixed readings from different hours in one row.
+        by_element = {}
         for element in station_data.get("data", []):
-            element_code = element["stationElement"]["elementCode"]
-            values = element.get("values", [])
-
-            if len(values) == 0:
-                continue
-
-            # Get most recent non-null value
-            latest = None
-            for v in reversed(values):
-                if v.get("value") is not None:
-                    latest = v
-                    break
-
-            if not latest:
-                continue
-
-            if element_code == "TOBS":
-                result["temperature_f"] = latest["value"]
-                result["measured_at"] = latest["date"]
-            elif element_code == "PREC":
-                result["total_precip_inches"] = latest["value"]
-                if not result["measured_at"]:
-                    result["measured_at"] = latest["date"]
-            elif element_code == "SNWD":
-                result["snow_depth_inches"] = latest["value"]
-                if not result["measured_at"]:
-                    result["measured_at"] = latest["date"]
+            field = ELEMENT_FIELDS.get(element["stationElement"]["elementCode"])
+            if field:
+                by_element[field] = {v["date"]: v["value"] for v in element.get("values", [])
+                                     if v.get("value") is not None and isinstance(v.get("date"), str)}
+        dates = [date for values in by_element.values() for date in values]
+        if dates:
+            result["measured_at"] = max(dates)
+            for field, values in by_element.items():
+                result[field] = values.get(result["measured_at"])
 
         return result, upstream
 
