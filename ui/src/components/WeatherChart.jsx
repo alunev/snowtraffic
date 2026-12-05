@@ -138,7 +138,7 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
           <YAxis
             yAxisId="temp"
             orientation="left"
-            label={{ value: 'Temperature (°F)', angle: -90, position: 'insideLeft' }}
+            label={{ value: 'Temperature (°F)', angle: -90, position: 'insideLeft', style: { textAnchor: 'middle' } }}
             domain={tempDomain}
             allowDecimals={false}
             tickFormatter={formatDegrees}
@@ -147,7 +147,7 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
             yAxisId="snow"
             orientation="right"
             width={70}
-            label={{ value: 'Snow Accum (inches)', angle: 90, position: 'insideRight', dy: 60 }}
+            label={{ value: 'Snow Accum (inches)', angle: 90, position: 'insideRight', style: { textAnchor: 'middle' } }}
             domain={[0, 'auto']}
           />
           <Tooltip content={<CustomTooltip />} />
@@ -159,7 +159,7 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
             y={32}
             stroke="#3b82f6"
             strokeDasharray="3 3"
-            label={{ value: '32°F (Freezing)', position: 'right', fill: '#3b82f6', fontSize: 11 }}
+            label={{ value: '32°F (Freezing)', position: 'insideBottomRight', fill: '#3b82f6', fontSize: 11 }}
           />
 
           {/* Temperature line (red, like LP) */}
