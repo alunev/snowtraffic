@@ -1,8 +1,42 @@
 """Poll Google Maps Routes API and store data in SQLite."""
+import re
 import requests
 import sqlite3
 from datetime import datetime
 from config import GOOGLE_MAPS_API_KEY, DB_PATH, ROUTES, ARCHIVED_ROUTES
+
+# Google's durations are whole seconds as text, e.g. "5400s"
+DURATION_SHAPE = re.compile(r"[0-9]+s")
+MAX_DURATION_MIN = 1000  # Stevens and back takes 1.5 to 4 hours; past this the answer is wrong
+
+
+def duration_problem(field, value, min_seconds):
+    """Why one duration from Google is unusable, or None."""
+    if not isinstance(value, str) or not DURATION_SHAPE.fullmatch(value):
+        return f"{field} is {value!r}, not whole seconds like '5400s'"
+    if not min_seconds <= int(value[:-1]) <= MAX_DURATION_MIN * 60:
+        return f"{field} {value} is outside {min_seconds}s to {MAX_DURATION_MIN} min"
+    return None
+
+
+def route_problem(route_data):
+    """Why a route from Google must not be saved, or None. A missing duration used to be
+    saved as a 0 min "open" road, and one fractional duration threw away the whole poll."""
+    if not isinstance(route_data, dict):
+        return f"route is {type(route_data).__name__}, not an object"
+    for field in ("duration", "staticDuration"):
+        problem = duration_problem(field, route_data.get(field), 60)
+        if problem:
+            return problem
+    legs = route_data.get("legs", [])
+    if not isinstance(legs, list):
+        return f"legs is {type(legs).__name__}, not a list"
+    for i, leg in enumerate(legs):
+        duration = leg.get("duration") if isinstance(leg, dict) else None
+        problem = duration_problem(f"legs[{i}].duration", duration, 0)
+        if problem:
+            return problem
+    return None
 
 
 def fetch_travel_times():
@@ -59,13 +93,18 @@ def fetch_travel_times():
 
                 if "routes" in data and len(data["routes"]) > 0:
                     route_data = data["routes"][0]
+                    problem = route_problem(route_data)
+                    if problem:
+                        # No row: /health turns red if this lasts, instead of a wrong "open"
+                        print(f"WARNING: skipped {route['name']}: {problem}")
+                        continue
 
                     # Extract duration (with traffic)
-                    duration_seconds = int(route_data.get("duration", "0s").rstrip("s"))
+                    duration_seconds = int(route_data["duration"][:-1])
                     current_min = duration_seconds // 60
 
                     # Extract static duration (without traffic - baseline)
-                    static_duration_seconds = int(route_data.get("staticDuration", "0s").rstrip("s"))
+                    static_duration_seconds = int(route_data["staticDuration"][:-1])
                     average_min = static_duration_seconds // 60
 
                     # Extract distance
@@ -85,7 +124,7 @@ def fetch_travel_times():
                         waypoint_names = [origin_name] + [wp["name"] for wp in route["waypoints"]] + [dest_name]
 
                         for i, leg in enumerate(legs):
-                            leg_duration_sec = int(leg.get("duration", "0s").rstrip("s"))
+                            leg_duration_sec = int(leg["duration"][:-1])
                             leg_duration_min = leg_duration_sec // 60
 
                             segment_from = waypoint_names[i] if i < len(waypoint_names) else f"Waypoint {i}"
