@@ -1,7 +1,7 @@
 // fetchJson: a 429 or 503 is waited out and retried; anything else fails at once.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fetchJson, retryDelayMs, HttpError } from '../src/api.js'
+import { fetchJson, retryDelayMs, HttpError, latestOnly } from '../src/api.js'
 
 function server(...answers) {
   const calls = []
@@ -60,19 +60,24 @@ test('a long or unreadable Retry-After is capped or ignored', () => {
 })
 
 test('an older request that finishes last is not applied', async () => {
-  const start = (await import('../src/api.js')).requestSequence()
   let release24h
-  const slow24h = new Promise(resolve => { release24h = resolve })
-  const shown = []
-  const load = async (label, answer) => {
-    const isNewest = start()
-    const data = await answer
-    if (isNewest()) shown.push(data)
-    return label
+  const answers = {
+    '/weather/history?hours=24': new Promise(resolve => { release24h = resolve }),  // retrying after a 429
+    '/weather/history?hours=168': Promise.resolve('7 days')
   }
-  const first = load('24h', slow24h)            // retrying after a 429
-  await load('7d', Promise.resolve('7 days'))   // the user clicked 7 Days meanwhile
+  const fetchLatest = latestOnly(path => answers[path])
+  const shown = []
+  const first = fetchLatest('/weather/history?hours=24', data => shown.push(data))
+  await fetchLatest('/weather/history?hours=168', data => shown.push(data))  // the click on 7 Days
   release24h('24 hours')
   await first
   assert.deepEqual(shown, ['7 days'])
+})
+
+test('a single request is applied, and its error reaches the caller', async () => {
+  const shown = []
+  await latestOnly(async () => 'data')('/x', data => shown.push(data))
+  assert.deepEqual(shown, ['data'])
+  await assert.rejects(latestOnly(async () => { throw new HttpError(500, '/x') })('/x', () => {}),
+                       HttpError)
 })

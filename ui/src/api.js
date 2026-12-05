@@ -38,14 +38,15 @@ export async function fetchJson(path, { fetchImpl = fetch, sleep = wait } = {}) 
   }
 }
 
-// For a view that refetches when its inputs change: call the returned function when a request
-// starts; the function it gives back says whether that request is still the newest. With
-// retries a request can take a minute, so an older answer must not replace a newer one
-// (24 Hours still retrying after a click on 7 Days).
-export function requestSequence() {
+// For a view that refetches when its inputs change. With retries a request can take a minute,
+// so an older answer must not replace a newer one (24 Hours still retrying after a click on
+// 7 Days): the function it returns, called with (path, apply), calls apply(data) only if no
+// later call started meanwhile. Errors still reach the caller.
+export function latestOnly(fetcher = fetchJson) {
   let newest = 0
-  return () => {
+  return async (path, apply) => {
     const id = ++newest
-    return () => id === newest
+    const data = await fetcher(path)
+    if (id === newest) apply(data)
   }
 }

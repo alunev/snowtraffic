@@ -29,3 +29,14 @@ def test_every_api_call_goes_through_fetch_json():
             for n, line in enumerate(p.read_text().splitlines(), 1)
             if re.search(r"(?<![\w.])fetch\(", line)]
     assert bare == [], f"call fetchJson from src/api.js instead of fetch(): {bare}"
+
+
+def test_views_that_refetch_apply_only_their_newest_answer():
+    """The segments chart and the weather chart refetch when the user changes the range or
+    route; a slow answer still retrying after a 429 must not replace the newer one, so those
+    requests go through latestOnly (tested in ui/test/api.test.js), not fetchJson directly."""
+    for name, path in [("App.jsx", "/segments/"), ("components/WeatherChart.jsx", "/weather/history")]:
+        src = (UI / "src" / name).read_text()
+        assert "latestOnly()" in src, name
+        calls = re.findall(r"(\w+)\(`" + re.escape(path), src)
+        assert calls and "fetchJson" not in calls, (name, calls)

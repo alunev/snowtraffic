@@ -77,14 +77,14 @@ def allowed(rules, url):
 
 
 def first_load_api_urls():
-    """Every fetchJson() URL in ui/src (src/api.js puts /api in front), with its ${...}
+    """Every fetchJson() or fetchLatest...() URL in ui/src (src/api.js puts /api in front), with its ${...}
     placeholders filled in."""
     urls, calls = [], 0
     sources = (p for p in (UI / "src").rglob("*") if p.suffix in (".js", ".jsx", ".ts", ".tsx"))
     for src in sorted(sources):
         text = src.read_text()
-        calls += len(re.findall(r"(?<!function )\bfetchJson\(", text))
-        for _, template in re.findall(r"\bfetchJson\((['`])(/[^'`]*)\1", text):
+        calls += len(re.findall(r"(?<!function )\b(?:fetchJson|fetchLatest\w*)\(", text))
+        for _, template in re.findall(r"\b(?:fetchJson|fetchLatest\w*)\((['`])(/[^'`]*)\1", text):
             def fill(m):
                 assert m.group(1) in SAMPLE_ARGS, f"{src.name}: no sample value for ${{{m.group(1)}}}"
                 return SAMPLE_ARGS[m.group(1)]

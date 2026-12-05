@@ -43,13 +43,14 @@ def test_hours_cap_is_720(client, path):
 
 def ui_requests():
     """Every API URL the UI builds, read from ui/src: each fetchJson('...') or fetchJson(`...`)
-    path (src/api.js puts /api in front), with ${hours} expanded to every setTimeRange(N)
-    value and the route placeholder to every active route. An unknown placeholder fails
-    the test, and so does a fetchJson call written another way."""
+    path, or the same from a fetchLatest...() wrapper (src/api.js puts /api in front), with
+    ${hours} expanded to every setTimeRange(N) value and the route placeholder to every
+    active route. An unknown placeholder fails the test, and so does a fetchJson call
+    written another way."""
     files = sorted(UI_SRC.rglob("*.jsx")) + sorted(UI_SRC.rglob("*.js"))
     text = "".join(f.read_text() for f in files)
-    templates = [t for _, t in re.findall(r"\bfetchJson\((['`])(/[^'`]*)\1", text)]
-    calls = len(re.findall(r"(?<!function )\bfetchJson\(", text))
+    templates = [t for _, t in re.findall(r"\b(?:fetchJson|fetchLatest\w*)\((['`])(/[^'`]*)\1", text)]
+    calls = len(re.findall(r"(?<!function )\b(?:fetchJson|fetchLatest\w*)\(", text))
     assert calls == len(templates), f"{calls} fetchJson() calls in ui/src, {len(templates)} parsed"
     ranges = sorted({int(n) for n in re.findall(r"setTimeRange\((\d+)\)", text)})
     urls = set()

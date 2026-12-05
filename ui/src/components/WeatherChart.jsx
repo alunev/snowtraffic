@@ -12,14 +12,14 @@ import {
   ReferenceLine
 } from 'recharts'
 import './WeatherChart.css'
-import { fetchJson, requestSequence } from '../api'
+import { latestOnly } from '../api'
 import { chartRows, weatherStats, tempDomain, formatDegrees } from '../weather'
 
 function WeatherChart({ timeRange, onTimeRangeChange }) {
   const [weatherHistory, setWeatherHistory] = useState([])
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
-  const startRequest = useRef(requestSequence()).current
+  const fetchLatest = useRef(latestOnly()).current
 
   useEffect(() => {
     fetchWeatherHistory(timeRange)
@@ -28,12 +28,11 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
   }, [timeRange])
 
   const fetchWeatherHistory = async (hours) => {
-    const isNewest = startRequest()
     try {
-      const data = await fetchJson(`/weather/history?hours=${hours}`)
-      if (!isNewest()) return
-      setWeatherHistory(chartRows(data, hours))
-      setStats(weatherStats(data, Date.now()))
+      await fetchLatest(`/weather/history?hours=${hours}`, data => {
+        setWeatherHistory(chartRows(data, hours))
+        setStats(weatherStats(data, Date.now()))
+      })
     } catch (err) {
       // Keep what is on screen; the next refresh tries again
       console.error('Error fetching weather history:', err)
