@@ -538,7 +538,7 @@ def get_current_status_by_route(route_id: str):
 def get_history(
     route_id: str,
     hours: int = Query(24, ge=1, le=MAX_HOURS),
-    limit: int = Query(1000, ge=1, le=MAX_LIMIT)
+    limit: int = Query(MAX_LIMIT, ge=1, le=MAX_LIMIT)
 ):
     """
     Get historical data for a route.
@@ -546,7 +546,9 @@ def get_history(
     Args:
         route_id: Route ID to query
         hours: Number of hours to look back (default: 24)
-        limit: Maximum number of records to return (default: 1000)
+        limit: Maximum number of records to return (default: 5000). The default is the cap,
+            as for /segments, so a 30-day window (1440 polls at */30) is whole; MAX_HOURS
+            bounds the answer.
     """
     require_active_route(route_id)
     conn = get_db_connection()

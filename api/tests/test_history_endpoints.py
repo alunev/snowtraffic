@@ -131,6 +131,20 @@ def test_segments_default_is_the_whole_30_day_window(seeded_db, new):
     assert got == polls
 
 
+def test_history_default_is_the_whole_30_day_window(seeded_db, new):
+    """/history/<route>?hours=720 with no limit returns every travel-time row in the 30 days,
+    newest first, as /segments does. Red on the old default limit=1000 (1440 polls at */30)."""
+    cutoff = (NOW - timedelta(hours=720)).isoformat()
+    conn = sqlite3.connect(seeded_db)
+    rows = [r[0] for r in conn.execute(
+        "SELECT recorded_at FROM travel_times WHERE route_id = ? ORDER BY 1 DESC",
+        ("redmond-stevens-eb",)) if r[0] >= cutoff]
+    conn.close()
+    assert len(rows) > 1000  # the fixture is past the old default
+    got = [r["recorded_at"] for r in new.get("/history/redmond-stevens-eb?hours=720").json()]
+    assert got == rows
+
+
 def window_errors(client, db_path, hours):
     """Compare /weather/history?hours=N with the rows whose measured_at, read as a datetime,
     is within N hours of the station's now. Returns what differs (empty when it is honest)."""
