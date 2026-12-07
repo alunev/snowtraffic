@@ -125,6 +125,12 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
               <span className="stat-label">Temp:</span>
               <span className="stat-value">{stats.currentTemp?.toFixed(1)}°F</span>
             </div>
+            {stats.currentAsOf && (
+              <div className="stat">
+                <span className="stat-label">As of:</span>
+                <span className="stat-value stat-as-of">{stats.currentAsOf}</span>
+              </div>
+            )}
           </div>
         )}
       </div>

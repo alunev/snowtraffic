@@ -149,3 +149,8 @@
     padding: 1rem;
   }
 }
+
+.stat-as-of {
+  font-weight: 500;
+  color: #64748b;
+}

@@ -1,7 +1,7 @@
 // The Snow Report's rows and stats are on SNOTEL measurement time (UTC-8), not poll time.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { measuredTimeMs, chartRows, weatherStats, tempDomain, formatDegrees } from '../src/weather.js'
+import { measuredTimeMs, chartRows, weatherStats, formatAsOf, tempDomain, formatDegrees } from '../src/weather.js'
 
 const HOUR = 3600 * 1000
 
@@ -78,6 +78,24 @@ test('after midnight the since-4pm values count from yesterday 4 pm', () => {
   ]
   assert.equal(weatherStats(data, now).since4pm, 2)
   assert.equal(weatherStats([data[0], data[2]], now).since4pm, 0)
+})
+
+test('the current depth and temperature carry the Pacific time they were measured', () => {
+  const now = Date.parse('2026-12-05T08:00:00Z') // 00:00 PST on 12-05
+  // the newest hour has the temperature but not the depth: the label is the depth's older hour
+  const data = [
+    row('2026-12-04 21:00', '2026-12-05T05:15:00', { snow_depth_inches: 41 }),
+    row('2026-12-04 22:00', '2026-12-05T06:15:00', { snow_depth_inches: null })
+  ]
+  assert.equal(weatherStats(data, now).currentAsOf, 'Dec 4, 9:00 PM PST')
+  assert.equal(weatherStats(data, Date.parse('2026-12-05T07:00:00Z')).currentAsOf, '9:00 PM PST')
+})
+
+test('the as-of time is Pacific clock time, daylight time in summer', () => {
+  // measured_at is UTC-8 all year: 13:00 station time on a July day is 2:00 PM PDT
+  const ms = measuredTimeMs('2026-07-01 13:00')
+  assert.equal(formatAsOf(ms, ms), '2:00 PM PDT')
+  assert.equal(formatAsOf(NaN, ms), null)
 })
 
 test('no rows inside a window is 0, not -Infinity', () => {

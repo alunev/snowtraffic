@@ -46,6 +46,20 @@ function fourPmBaselineMs(measuredAt) {
   return measuredTimeMs(measuredAt) >= fourPm ? fourPm : fourPm - 24 * HOUR_MS
 }
 
+// When the shown readings were measured, in Pacific time: '9:00 PM PST', with the date
+// ('Dec 5, 9:00 PM PST') when that is not today in Pacific time; null if unreadable.
+export function formatAsOf(measuredMs, nowMs) {
+  if (!Number.isFinite(measuredMs)) return null
+  const pacific = { timeZone: 'America/Los_Angeles' }
+  const day = ms => new Date(ms).toLocaleDateString('en-US', pacific)
+  const time = new Date(measuredMs).toLocaleTimeString('en-US',
+    { ...pacific, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+  if (day(measuredMs) === day(nowMs)) return time
+  const date = new Date(measuredMs).toLocaleDateString('en-US',
+    { ...pacific, month: 'short', day: 'numeric' })
+  return `${date}, ${time}`
+}
+
 // The summary row. Each current value comes from the newest row that has it: a row can lack
 // one reading when the station has not reported it for that hour yet.
 export function weatherStats(data, nowMs) {
@@ -66,6 +80,12 @@ export function weatherStats(data, nowMs) {
   // shown as today's.
   const baselineMs = fourPmBaselineMs(rows[rows.length - 1].measured_at)
   const accum = Number.isFinite(baselineMs) ? newestWith('snow_accum_inches', baselineMs) : null
+  // The current depth and temperature are as old as the older of their rows: during a
+  // station or feed outage these are hours-old numbers, and the label says so.
+  const depthRow = newestWith('snow_depth_inches')
+  const tempRow = newestWith('temperature_f')
+  const currentMs = Math.min(...[depthRow, tempRow].filter(Boolean)
+    .map(d => measuredTimeMs(d.measured_at)))
   return {
     since4pm: accum?.snow_accum_inches ?? 0,
     density: accum?.snow_density ?? null,
@@ -73,8 +93,9 @@ export function weatherStats(data, nowMs) {
     last24h: mostSnowWithin(24),
     last3d: mostSnowWithin(72),
     last7d: mostSnowWithin(168),
-    currentDepth: newestWith('snow_depth_inches')?.snow_depth_inches ?? null,
-    currentTemp: newestWith('temperature_f')?.temperature_f ?? null
+    currentDepth: depthRow?.snow_depth_inches ?? null,
+    currentTemp: tempRow?.temperature_f ?? null,
+    currentAsOf: formatAsOf(currentMs, nowMs)
   }
 }
 
