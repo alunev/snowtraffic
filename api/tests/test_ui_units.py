@@ -17,8 +17,8 @@ def test_ui_unit_tests_pass():
         pytest.fail("node is not on PATH; the UI unit tests need it")
     files = sorted(str(p) for p in (UI / "test").glob("*.test.js"))
     assert files, "no UI unit tests found"
-    r = subprocess.run([node, "--test", *files], cwd=UI, capture_output=True, text=True,
-                       timeout=120)
+    r = subprocess.run([node, "--test", "--test-reporter=tap", *files], cwd=UI,
+                       capture_output=True, text=True, timeout=120)
     ran = re.search(r"^# tests (\d+)$", r.stdout, re.M)
     assert r.returncode == 0 and ran and int(ran.group(1)) > 0, r.stdout[-3000:] + r.stderr
 
