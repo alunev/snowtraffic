@@ -90,10 +90,27 @@ def poller(db, upstream, monkeypatch):
     return module
 
 
+# SNOTEL's measured_at is station time, UTC-8 all year. The endpoints read a window measured
+# back from now (history?hours=720 is 30 days), so a reading that must show up in them is
+# dated from today, not from a fixed day that ages out of the window.
+STATION_TZ = timezone(timedelta(hours=-8))
+
+
+def station_day(days_ago):
+    """The station's calendar date `days_ago` days back from now, as 'YYYY-MM-DD'."""
+    return (datetime.now(STATION_TZ) - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+
+
+def an_hour_ago():
+    """An hour back on the station clock, rounded down to the hour (1-2 h old), in the
+    'YYYY-MM-DD HH:MM' shape SNOTEL sends."""
+    return (datetime.now(STATION_TZ) - timedelta(hours=1)).strftime("%Y-%m-%d %H:00")
+
+
 def reading(**kw):
     r = {"station_id": "snotel-791", "station_name": "SNOTEL 791 - Stevens Pass",
          "station_elevation": 3940, "station_type": "base", "temperature_f": 28.4,
-         "snow_depth_inches": 41.0, "total_precip_inches": 20.3, "measured_at": "2026-11-10 22:00"}
+         "snow_depth_inches": 41.0, "total_precip_inches": 20.3, "measured_at": an_hour_ago()}
     r.update(kw)
     return r
 
@@ -342,7 +359,8 @@ def test_a_poll_before_depth_arrives_does_not_blank_the_4pm_baseline(poller, db,
     only up to 15:00; the next poll sees all of 16:00; later, 18:00. A 16:00 row without
     depth would be picked as the 4 pm baseline (first row of the hour) and every total
     until the next 4 pm would be null."""
-    hours = lambda *hs: [(f"2026-11-20 {h}:00", v) for h, v in hs]  # noqa: E731
+    day = station_day(1)  # yesterday: its 18:00 is past and well inside the 720 h window
+    hours = lambda *hs: [(f"{day} {h}:00", v) for h, v in hs]  # noqa: E731
     upstream.answer = Response(200, snotel(TOBS=hours((15, 30.0), (16, 30.0)),
                                            PREC=hours((15, 20.0), (16, 20.0)),
                                            SNWD=hours((15, 39.0))))
@@ -359,5 +377,5 @@ def test_a_poll_before_depth_arrives_does_not_blank_the_4pm_baseline(poller, db,
     monkeypatch.setattr(main, "DB_PATH", db)
     client = TestClient(main.app)
     newest = client.get("/weather/history?hours=720").json()[-1]
-    assert (newest["measured_at"], newest["snow_accum_inches"]) == ("2026-11-20 18:00", 3.0)
+    assert (newest["measured_at"], newest["snow_accum_inches"]) == (f"{day} 18:00", 3.0)
     assert client.get("/weather/current").json()[0]["snow_accum_inches"] == 3.0
