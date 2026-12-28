@@ -179,6 +179,7 @@ def snotel_now() -> datetime:
 # pack settles while it snows, so the depth gain undercounts new snow.
 SNOW_MAX_TEMP_F = 34.0  # precipitation in an hour at or below this is snow, above it rain
 SNOW_PER_WATER = 10.0   # inches of new snow per inch of water
+MAX_WATER_PER_HOUR = 1.0  # a faster rise is a bad gauge reading, not precipitation
 GAUGE_LOOKBACK = timedelta(hours=24)
 
 
@@ -203,18 +204,27 @@ def snow_and_rain(readings: list) -> list:
     The hour's precipitation is the gauge's rise above its highest reading of the 24 h
     before, so a reading that dips and comes back adds nothing twice. At or below 34 F it
     fell as snow, at 10 in of snow per inch of water; above 34 F as rain. A reading with no
-    gauge value or no temperature, or with no reading before it, adds nothing."""
-    result = []
+    gauge value, or with no reading before it, adds nothing; one with no temperature adds
+    nothing and its rise is not counted later either. A rise of more than 1 in of water an
+    hour is a bad reading: it adds nothing and is not taken as the gauge's highest."""
+    result, gauge = [], []
     for i, (_, at, temp, precip) in enumerate(readings):
-        highest = None
+        highest, last_at = None, None
         j = i - 1
         while j >= 0 and readings[j][1] >= at - GAUGE_LOOKBACK:
-            if readings[j][3] is not None and (highest is None or readings[j][3] > highest):
-                highest = readings[j][3]
+            if gauge[j] is not None:
+                last_at = last_at or readings[j][1]
+                if highest is None or gauge[j] > highest:
+                    highest = gauge[j]
             j -= 1
         water = 0.0
-        if temp is not None and precip is not None and highest is not None:
-            water = max(0.0, precip - highest)
+        if precip is not None and highest is not None:
+            hours = max(1.0, (at - last_at).total_seconds() / 3600)
+            if precip - highest > MAX_WATER_PER_HOUR * hours:
+                precip = None
+            elif temp is not None:
+                water = max(0.0, precip - highest)
+        gauge.append(precip)
         if water and temp <= SNOW_MAX_TEMP_F:
             result.append((round(water * SNOW_PER_WATER, 2), 0.0))
         else:
@@ -251,8 +261,13 @@ def snow_by_hour(readings: list) -> dict:
 
 
 def since_4pm(cursor, station_id: str, measured_at: str) -> dict:
-    """Snow and rain since 4 pm for the reading measured at `measured_at`."""
-    start = four_pm_before(datetime.fromisoformat(measured_at)) - GAUGE_LOOKBACK
+    """Snow and rain since the last 4 pm, for the station's newest reading, measured at
+    `measured_at`: none while that reading is from before the last 4 pm (the station is
+    behind), as the Snow Report counts it."""
+    four_pm = four_pm_before(datetime.fromisoformat(measured_at))
+    if four_pm < four_pm_before(snotel_now()):
+        return {"snow_accum_inches": 0.0, "rain_accum_inches": 0.0}
+    start = four_pm - GAUGE_LOOKBACK
     figures = snow_by_hour(read_gauge(cursor, station_id, start))[measured_at]
     return {k: figures[k] for k in ("snow_accum_inches", "rain_accum_inches")}
 

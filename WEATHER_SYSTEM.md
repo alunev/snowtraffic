@@ -56,9 +56,11 @@ One definition in `api/main.py` (`snow_and_rain`, `snow_by_hour`) serves every e
 - An hour's precipitation is the gauge's rise above its highest reading of the 24 h before,
   so a reading that dips and comes back adds nothing twice.
 - At or below 34°F it is snow, at 10 in of snow per inch of water; above 34°F it is rain.
-- An hour with no gauge reading or no temperature adds nothing.
-- "Since 4pm" is the sum of the hours after the last 4pm (station time); the UI's 24h, 3d
-  and 7d are the sums of the hours in those periods, so they nest.
+- An hour with no gauge reading or no temperature adds nothing. A rise of more than 1 in
+  of water an hour is a bad reading: it adds nothing and is not taken as the gauge's highest.
+- "Since 4pm" is the sum of the hours after the last 4pm (station time), and 0 while the
+  station has not reported since then; the UI's 24h, 3d and 7d are the sums of the hours in
+  those periods, so they nest.
 
 This is an estimate: the real snow-to-water ratio varies (5:1 to 15:1 and more), and the
 station is at 3,940 ft, below most of the resort. The resort's own report can differ.

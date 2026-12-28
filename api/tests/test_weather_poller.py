@@ -376,6 +376,9 @@ def test_a_poll_before_depth_arrives_does_not_blank_the_4pm_baseline(poller, db,
     poller.main()
     assert all(depth is not None for _, _, depth, _ in rows(db))
     monkeypatch.setattr(main, "DB_PATH", db)
+    # the route card's since-4pm is read at 18:30 that day, before the next 4 pm
+    evening = datetime.fromisoformat(f"{day} 18:30")
+    monkeypatch.setattr(main, "snotel_now", lambda: evening)
     client = TestClient(main.app)
     newest = client.get("/weather/history?hours=720").json()[-1]
     assert (newest["measured_at"], newest["snow_accum_inches"]) == (f"{day} 18:00", 2.0)

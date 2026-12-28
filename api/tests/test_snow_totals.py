@@ -81,8 +81,9 @@ def test_a_gauge_dip_adds_nothing_twice(tmp_path, monkeypatch):
 
 
 def test_a_missing_reading_adds_nothing_and_breaks_nothing(tmp_path, monkeypatch):
-    """An hour with no temperature adds nothing; an hour with no gauge reading adds nothing,
-    and the next hour's rise counts from the last reading there was."""
+    """An hour with no temperature adds nothing, and its rise (0.1 in) is not counted later;
+    an hour with no gauge reading adds nothing, and the next hour's rise counts from the
+    last reading there was."""
     client = make_db(tmp_path, monkeypatch, evening(
         temps=[30.0, None, 30.0, 30.0, 30.0],
         depths=[50.0, 50.0, None, 50.0, 50.0],
@@ -90,6 +91,36 @@ def test_a_missing_reading_adds_nothing_and_breaks_nothing(tmp_path, monkeypatch
     rows = client.get("/weather/history?hours=24").json()
     assert [r["hour_snow_inches"] for r in rows] == [0.0, 0.0, 0.0, 2.0, 0.0]
     assert since_4pm(client)["current"] == (2.0, 0.0)
+
+
+def test_a_gauge_spike_is_not_snow(tmp_path, monkeypatch):
+    """A reading 5 in of water above the rest is a bad reading: it adds nothing, and the
+    real 0.4 in of water after it still counts."""
+    client = make_db(tmp_path, monkeypatch, evening(
+        temps=[30.0] * 6, depths=[50.0] * 6,
+        gauge=[10.0, 10.0, 15.0, 10.0, 10.2, 10.4]), datetime(2026, 12, 20, 22, 0))
+    hours = [r["hour_snow_inches"] for r in client.get("/weather/history?hours=24").json()]
+    assert hours == [0.0, 0.0, 0.0, 0.0, 2.0, 2.0]
+
+
+def test_a_rise_over_an_outage_is_not_a_spike(tmp_path, monkeypatch):
+    """1.5 in of water over the 3 hours the station was silent is real precipitation."""
+    client = make_db(tmp_path, monkeypatch, [
+        ("2026-12-20 16:00", 30.0, 50.0, 10.0), ("2026-12-20 17:00", 30.0, 50.0, 10.0),
+        ("2026-12-20 20:00", 30.0, 50.0, 11.5)], datetime(2026, 12, 20, 21, 0))
+    assert since_4pm(client)["current"] == (15.0, 0.0)
+
+
+def test_a_station_behind_the_last_4pm_has_nothing_since_4pm(tmp_path, monkeypatch):
+    """The feed stops at 14:00 after snowing all day; at 20:00 the route card's since-4pm is
+    0, as on the Snow Report, not the day's total up to 14:00."""
+    readings = [(f"2026-12-20 {h:02d}:00", 30.0, 50.0, 10.0 + h / 10) for h in range(0, 15)]
+    client = make_db(tmp_path, monkeypatch, readings, datetime(2026, 12, 20, 20, 0))
+    current = client.get("/weather/current").json()[0]
+    assert (current["snow_accum_inches"], current["rain_accum_inches"]) == (0.0, 0.0)
+    assert client.get("/weather/snotel-791").json()["snow_accum_inches"] == 0.0
+    # the chart's rows keep their own day's total
+    assert client.get("/weather/history?hours=24").json()[-1]["snow_accum_inches"] == 14.0
 
 
 # --- the real week ----------------------------------------------------------------
@@ -117,13 +148,15 @@ def test_the_real_week_against_the_resort_report(tmp_path, monkeypatch):
     assert all(r["rain_accum_inches"] == 0 and r["hour_rain_inches"] == 0 for r in rows)
 
 
-def test_the_real_week_periods_nest(tmp_path, monkeypatch):
-    """At every hour of the week: since 4 pm <= 24 h <= 3 d <= 7 d."""
+def test_the_real_week_since_4pm_is_the_sum_of_its_hours(tmp_path, monkeypatch):
+    """At every hour of the week, the since-4pm total is the sum of the hours since that
+    4 pm, so it is never more than the 24 h total."""
     rows = real_week(tmp_path, monkeypatch).get("/weather/history?hours=168").json()
     for r in rows:
         end = datetime.fromisoformat(r["measured_at"])
-        figures = [r["snow_accum_inches"]] + [total(rows, end, h) for h in (24, 72, 168)]
-        assert figures == sorted(figures), (r["measured_at"], figures)
+        since = (end - main.four_pm_before(end)).total_seconds() / 3600
+        assert r["snow_accum_inches"] == total(rows, end, since), r["measured_at"]
+        assert r["snow_accum_inches"] <= total(rows, end, 24), r["measured_at"]
 
 
 @pytest.mark.parametrize("hours", [24, 168, 720])
