@@ -78,9 +78,7 @@ function StatusCard({ status, isSelected, onClick, weatherData }) {
               <span className="dot">•</span>
               <span className="weather-inline">
                 Base: {baseStation.temperature_f}°F • {baseStation.snow_accum_inches?.toFixed(1) || '0.0'}" snow
-                {baseStation.snow_density && baseStation.snow_accum_inches > 0 && (
-                  <> ({(1 / baseStation.snow_density).toFixed(0)}:1)</>
-                )} / {baseStation.rain_accum_inches?.toFixed(2) || '0.00'}" rain (since 4pm)
+                {' '}/ {baseStation.rain_accum_inches?.toFixed(2) || '0.00'}" rain (since 4pm)
               </span>
             </>
           )}

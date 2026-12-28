@@ -27,11 +27,14 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
     return () => clearInterval(interval)
   }, [timeRange])
 
-  const fetchWeatherHistory = async (hours) => {
+  const fetchWeatherHistory = async (chartHours) => {
+    // The 24h, 3d and 7d stats sum a week of hours, whatever range the chart shows
+    const hours = Math.max(chartHours, 168)
     try {
       await fetchLatest(`/weather/history?hours=${hours}`, data => {
-        setWeatherHistory(chartRows(data, hours))
-        setStats(weatherStats(data, Date.now()))
+        const now = Date.now()
+        setWeatherHistory(chartRows(data, chartHours, now))
+        setStats(weatherStats(data, now))
       })
     } catch (err) {
       // Keep what is on screen; the next refresh tries again
@@ -94,9 +97,6 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
               <span className="stat-label">Since 4pm:</span>
               <span className="stat-value">
                 {stats.since4pm.toFixed(1)}"
-                {stats.density && stats.since4pm > 0 && (
-                  <span className="stat-ratio"> ({(1/stats.density).toFixed(0)}:1)</span>
-                )}
               </span>
             </div>
             {stats.rainSince4pm > 0 && (
@@ -192,7 +192,8 @@ function WeatherChart({ timeRange, onTimeRangeChange }) {
       </ResponsiveContainer>
 
       <div className="weather-chart-note">
-        * Data from SNOTEL 791 weather station. Updates every 15 minutes. Snow accumulation resets daily at 4pm (lifts closure).
+        * Data from SNOTEL 791 weather station (3,940 ft). Updates every 15 minutes. Snow accumulation resets daily at 4pm (lifts closure).
+        New snow is an estimate from the station's precipitation gauge at 10 to 1; the resort's own report can differ.
       </div>
     </div>
   )
