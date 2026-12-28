@@ -206,19 +206,23 @@ def snow_and_rain(readings: list) -> list:
     fell as snow, at 10 in of snow per inch of water; above 34 F as rain. A reading with no
     gauge value, or with no reading before it, adds nothing; one with no temperature adds
     nothing and its rise is not counted later either. A rise of more than 1 in of water an
-    hour is a bad reading: it adds nothing and is not taken as the gauge's highest."""
+    hour is a bad reading: it adds nothing and is not taken as the gauge's highest. The
+    reading after a bad one adds nothing and is the gauge's level from then on, so a shift
+    that holds (gauge maintenance) is never counted as snow."""
     result, gauge = [], []
     for i, (_, at, temp, precip) in enumerate(readings):
-        highest, last_at = None, None
+        highest, last_at, after_bad = None, None, False
         j = i - 1
         while j >= 0 and readings[j][1] >= at - GAUGE_LOOKBACK:
             if gauge[j] is not None:
                 last_at = last_at or readings[j][1]
                 if highest is None or gauge[j] > highest:
                     highest = gauge[j]
+            elif last_at is None and readings[j][3] is not None:
+                after_bad = True
             j -= 1
         water = 0.0
-        if precip is not None and highest is not None:
+        if precip is not None and highest is not None and not after_bad:
             hours = max(1.0, (at - last_at).total_seconds() / 3600)
             if precip - highest > MAX_WATER_PER_HOUR * hours:
                 precip = None

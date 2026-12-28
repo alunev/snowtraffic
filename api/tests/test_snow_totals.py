@@ -103,6 +103,16 @@ def test_a_gauge_spike_is_not_snow(tmp_path, monkeypatch):
     assert hours == [0.0, 0.0, 0.0, 0.0, 2.0, 2.0]
 
 
+def test_a_gauge_shift_that_holds_is_not_snow(tmp_path, monkeypatch):
+    """The gauge steps up 2 in of water and stays there (maintenance): no snow, then or
+    later, and the real 0.2 in of water after it counts."""
+    client = make_db(tmp_path, monkeypatch, evening(
+        temps=[30.0] * 7, depths=[50.0] * 7,
+        gauge=[10.0, 12.0, 12.0, 12.0, 12.0, 12.1, 12.2]), datetime(2026, 12, 20, 23, 0))
+    hours = [r["hour_snow_inches"] for r in client.get("/weather/history?hours=24").json()]
+    assert hours == [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+
+
 def test_a_rise_over_an_outage_is_not_a_spike(tmp_path, monkeypatch):
     """1.5 in of water over the 3 hours the station was silent is real precipitation."""
     client = make_db(tmp_path, monkeypatch, [

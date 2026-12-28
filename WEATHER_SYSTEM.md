@@ -57,7 +57,8 @@ One definition in `api/main.py` (`snow_and_rain`, `snow_by_hour`) serves every e
   so a reading that dips and comes back adds nothing twice.
 - At or below 34°F it is snow, at 10 in of snow per inch of water; above 34°F it is rain.
 - An hour with no gauge reading or no temperature adds nothing. A rise of more than 1 in
-  of water an hour is a bad reading: it adds nothing and is not taken as the gauge's highest.
+  of water an hour is a bad reading: it adds nothing and is not taken as the gauge's highest;
+  the reading after it adds nothing and sets the gauge's level from then on.
 - "Since 4pm" is the sum of the hours after the last 4pm (station time), and 0 while the
   station has not reported since then; the UI's 24h, 3d and 7d are the sums of the hours in
   those periods, so they nest.
