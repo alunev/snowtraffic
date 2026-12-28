@@ -121,31 +121,11 @@ Parameters:
 
 ### Accumulation Calculation
 
-The system calculates three values since 4pm:
-
-1. **Snow Accumulation**
-   - Measured as increase in snow depth (SNWD)
-   - Direct reading from SNOTEL sensor
-   - Accounts for settling and compaction
-   - Formula: `current_snow_depth - snow_depth_at_4pm`
-
-2. **Rain Accumulation**
-   - Calculated as: Total Precip - Snow Water Equivalent
-   - Uses 10:1 initial ratio approximation for separation
-   - Less accurate in mixed precipitation
-   - Formula: `total_precip_increase - (snow_accum / 10)`
-
-3. **Snow Density (Water Content Ratio)**
-   - Actual measured ratio of water to snow
-   - Formula: `(precip_from_snow) / snow_accum`
-   - Displayed as inverse ratio (e.g., 0.06 = 17:1 powder)
-   - Only calculated when snow accumulation > 0
-   - **Example:** 1.3" precipitation, 12" snow → 0.11 density → 9:1 ratio (heavy/wet)
-
-**Cutoff Logic:**
-- Before 4pm: Uses yesterday at 4pm as baseline
-- After 4pm: Uses today at 4pm as baseline
-- Database query uses ±1 hour window to find nearest reading
+The API calculates new snow and rain from the precipitation gauge (PREC), hour by hour;
+see WEATHER_SYSTEM.md for the definition. In short: an hour's gauge rise at or below 34°F
+is snow at 10 to 1, above 34°F it is rain, and every period (since 4pm, 24h, 3d, 7d) is the
+sum of its hours. The snow depth (SNWD) is shown as measured and is not used for new snow:
+the pack settles while it snows.
 
 ### Database Schema
 
@@ -202,10 +182,8 @@ Returns: Single station's latest data
 
 **Format:**
 ```
-Base: 26°F • 4.0" snow (17:1) / 0.0" rain (since 4pm)
+Base: 26°F • 4.0" snow / 0.00" rain (since 4pm)
 ```
-
-The density ratio (e.g., 17:1) indicates powder quality - higher ratios mean lighter, drier snow.
 
 #### Weather Chart
 **Component:** `WeatherChart.jsx`
@@ -214,7 +192,7 @@ The density ratio (e.g., 17:1) indicates powder quality - higher ratios mean lig
 **Features:**
 - **Temperature line** (red) showing hourly temperature with 32°F freezing reference
 - **Snow accumulation bars** (blue) showing hourly snow since 4pm
-- **Stats summary** showing: Since 4pm (with density), 24h, 3d, 7d, current depth, temperature
+- **Stats summary** showing: Since 4pm, 24h, 3d, 7d, current depth, temperature
 - **Time range selector:** 24 Hours, 7 Days, 30 Days
 - **Auto-refresh:** Every 15 minutes
 
@@ -229,7 +207,7 @@ The density ratio (e.g., 17:1) indicates powder quality - higher ratios mean lig
    - 4pm cutoff may be off by up to 1 hour
 
 2. **Snow vs Rain Separation**
-   - Uses 10:1 ratio approximation
+   - Snow is the gauge's rise at or below 34°F, at a fixed 10:1 ratio
    - May be inaccurate during mixed precipitation
    - Actual snow-water ratio varies (5:1 to 15:1)
 

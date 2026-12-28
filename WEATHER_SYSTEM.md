@@ -49,41 +49,25 @@ UI (displays accumulations)
 
 ## Accumulation Calculation Logic
 
-### Algorithm
+New snow comes from the station's precipitation gauge (`total_precip_inches`), not its
+depth sensor: the pack settles while it snows, so the depth gain undercounts new snow.
+One definition in `api/main.py` (`snow_and_rain`, `snow_by_hour`) serves every endpoint:
 
-```python
-def calculate_accumulation(measured_at, current_depth, baseline_depth):
-    """
-    Calculate snow accumulation since 4pm baseline.
+- An hour's precipitation is the gauge's rise above its highest reading of the 24 h before,
+  so a reading that dips and comes back adds nothing twice.
+- At or below 34°F it is snow, at 10 in of snow per inch of water; above 34°F it is rain.
+- An hour with no gauge reading or no temperature adds nothing.
+- "Since 4pm" is the sum of the hours after the last 4pm (station time); the UI's 24h, 3d
+  and 7d are the sums of the hours in those periods, so they nest.
 
-    Baseline logic:
-    - If measured before 4pm today: use 4pm yesterday
-    - If measured after 4pm today: use 4pm today
-    """
-    if measured_at.hour < 16:
-        baseline_time = measured_at.replace(hour=16, minute=0) - timedelta(days=1)
-    else:
-        baseline_time = measured_at.replace(hour=16, minute=0)
-
-    # Find closest measurement to baseline_time (±1 hour window)
-    baseline = find_closest_measurement(baseline_time)
-
-    # Calculate accumulation
-    snow_accum = max(0, current_depth - baseline.snow_depth)
-
-    return snow_accum
-```
+This is an estimate: the real snow-to-water ratio varies (5:1 to 15:1 and more), and the
+station is at 3,940 ft, below most of the resort. The resort's own report can differ.
 
 ### Example Scenario
 
-**Given:**
-- Jan 7 16:00 (4pm): 56" snow depth
-- Jan 8 10:00 (10am): 60" snow depth
+**Given:** the gauge reads 10.0" at 4pm, 10.1" at 5pm, 10.3" at 6pm, all at 28°F.
 
-**Calculation for Jan 8 10:00:**
-1. Measured at 10:00 (hour < 16) → use Jan 7 16:00 as baseline
-2. Find baseline: 56"
-3. Calculate: 60" - 56" = **4" accumulation**
+**Since 4pm at 6pm:** 0.3" of water at 10 to 1 = **3" of new snow**, whatever the depth sensor reads.
 
 ## API Endpoints
 
@@ -93,17 +77,19 @@ def calculate_accumulation(measured_at, current_depth, baseline_depth):
 - `station_id`: Station to query (default: "snotel-791")
 - `hours`: Hours of history (default: 24)
 
-**Response:** Deduplicates by `measured_at`, calculates accumulation for each record
+**Response:** Deduplicates by `measured_at`; each record carries its hour's new snow and
+rain and the totals since 4pm
 
 ```json
 {
   "station_id": "snotel-791",
   "measured_at": "2026-01-08 10:00",
   "snow_depth_inches": 60.0,
-  "snow_accum_inches": 4.0,
   "temperature_f": 25.5,
-  "rain_accum_inches": 0.3,
-  "snow_density": 0.1
+  "hour_snow_inches": 1.0,
+  "hour_rain_inches": 0.0,
+  "snow_accum_inches": 4.0,
+  "rain_accum_inches": 0.0
 }
 ```
 
