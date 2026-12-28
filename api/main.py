@@ -1,6 +1,4 @@
 """FastAPI backend for serving travel time data."""
-from bisect import bisect_left, bisect_right
-import calendar
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -175,6 +173,88 @@ def get_db_connection():
 def snotel_now() -> datetime:
     """Now on the SNOTEL station clock, naive like the measured_at it is compared with."""
     return datetime.now(SNOTEL_TZ).replace(tzinfo=None)
+
+
+# New snow is estimated from the station's precipitation gauge, not its depth sensor: the
+# pack settles while it snows, so the depth gain undercounts new snow.
+SNOW_MAX_TEMP_F = 34.0  # precipitation in an hour at or below this is snow, above it rain
+SNOW_PER_WATER = 10.0   # inches of new snow per inch of water
+GAUGE_LOOKBACK = timedelta(hours=24)
+
+
+def read_gauge(cursor, station_id: str, start: datetime) -> list:
+    """(measured_at, time, temperature_f, total_precip_inches) of the station's readings from
+    `start` on, oldest first; for an hour polled more than once, the newest poll's values."""
+    cursor.execute("""
+        SELECT measured_at, temperature_f, total_precip_inches, MAX(recorded_at)
+        FROM weather_data
+        WHERE station_id = ?
+        AND measured_at IS NOT NULL
+        AND measured_at >= ?
+        GROUP BY measured_at
+    """, (station_id, start.strftime('%Y-%m-%d')))
+    readings = [(m, datetime.fromisoformat(m), temp, precip)
+                for m, temp, precip, _ in cursor.fetchall()]
+    return sorted((r for r in readings if r[1] >= start), key=lambda r: r[1])
+
+
+def snow_and_rain(readings: list) -> list:
+    """(new snow, rain) in inches for the hour that ends at each reading of read_gauge.
+    The hour's precipitation is the gauge's rise above its highest reading of the 24 h
+    before, so a reading that dips and comes back adds nothing twice. At or below 34 F it
+    fell as snow, at 10 in of snow per inch of water; above 34 F as rain. A reading with no
+    gauge value or no temperature, or with no reading before it, adds nothing."""
+    result = []
+    for i, (_, at, temp, precip) in enumerate(readings):
+        highest = None
+        j = i - 1
+        while j >= 0 and readings[j][1] >= at - GAUGE_LOOKBACK:
+            if readings[j][3] is not None and (highest is None or readings[j][3] > highest):
+                highest = readings[j][3]
+            j -= 1
+        water = 0.0
+        if temp is not None and precip is not None and highest is not None:
+            water = max(0.0, precip - highest)
+        if water and temp <= SNOW_MAX_TEMP_F:
+            result.append((round(water * SNOW_PER_WATER, 2), 0.0))
+        else:
+            result.append((0.0, round(water, 2)))
+    return result
+
+
+def four_pm_before(at: datetime) -> datetime:
+    """The 4 pm (lifts closed) that a reading's since-4pm totals count from: that day's
+    from 4 pm on, else the day before's."""
+    four_pm = at.replace(hour=16, minute=0, second=0, microsecond=0)
+    return four_pm if at >= four_pm else four_pm - timedelta(days=1)
+
+
+def snow_by_hour(readings: list) -> dict:
+    """For each reading of read_gauge, by measured_at: its hour's new snow and rain, and the
+    sums of those since its 4 pm (the hours after that 4 pm, up to and including its own)."""
+    figures = {}
+    day, snow_total, rain_total = None, 0.0, 0.0
+    for (measured_at, at, _, _), (snow, rain) in zip(readings, snow_and_rain(readings)):
+        start = four_pm_before(at)
+        if start != day:
+            day, snow_total, rain_total = start, 0.0, 0.0
+        if at > start:
+            snow_total += snow
+            rain_total += rain
+        figures[measured_at] = {
+            "hour_snow_inches": snow,
+            "hour_rain_inches": rain,
+            "snow_accum_inches": round(snow_total, 2),
+            "rain_accum_inches": round(rain_total, 2),
+        }
+    return figures
+
+
+def since_4pm(cursor, station_id: str, measured_at: str) -> dict:
+    """Snow and rain since 4 pm for the reading measured at `measured_at`."""
+    start = four_pm_before(datetime.fromisoformat(measured_at)) - GAUGE_LOOKBACK
+    figures = snow_by_hour(read_gauge(cursor, station_id, start))[measured_at]
+    return {k: figures[k] for k in ("snow_accum_inches", "rain_accum_inches")}
 
 
 def require_active_route(route_id: str):
@@ -681,53 +761,6 @@ def get_current_weather():
 
     weather = []
     for row in cursor.fetchall():
-        station_id = row[0]
-        measured_at_str = row[7]
-        snow_depth = row[5]
-        total_precip = row[6]
-
-        # Calculate 4pm baseline
-        measured_at = datetime.fromisoformat(measured_at_str)
-        if measured_at.hour < 16:
-            baseline_time = measured_at.replace(hour=16, minute=0, second=0, microsecond=0) - timedelta(days=1)
-        else:
-            baseline_time = measured_at.replace(hour=16, minute=0, second=0, microsecond=0)
-
-        baseline_start = (baseline_time - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-        baseline_end = (baseline_time + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-
-        cursor.execute("""
-            SELECT snow_depth_inches, total_precip_inches
-            FROM weather_data
-            WHERE station_id = ?
-            AND measured_at >= ?
-            AND measured_at <= ?
-            ORDER BY ABS(strftime('%s', measured_at) - strftime('%s', ?))
-            LIMIT 1
-        """, (station_id, baseline_start, baseline_end, baseline_time.strftime('%Y-%m-%d %H:%M:%S')))
-
-        baseline = cursor.fetchone()
-
-        # Calculate accumulations
-        snow_accum = None
-        rain_accum = None
-        snow_density = None
-
-        if baseline and snow_depth is not None and baseline[0] is not None:
-            snow_accum = max(0, snow_depth - baseline[0])
-
-            if total_precip is not None and baseline[1] is not None:
-                total_precip_increase = max(0, total_precip - baseline[1])
-
-                if snow_accum > 0:
-                    snow_water_equiv = snow_accum / 10.0
-                    rain_accum = max(0, total_precip_increase - snow_water_equiv)
-                    snow_water_only = total_precip_increase - rain_accum
-                    if snow_water_only > 0:
-                        snow_density = snow_water_only / snow_accum
-                else:
-                    rain_accum = total_precip_increase
-
         weather.append({
             "station_id": row[0],
             "station_name": row[1],
@@ -735,9 +768,7 @@ def get_current_weather():
             "station_type": row[3],
             "temperature_f": row[4],
             "snow_depth_inches": row[5],
-            "snow_accum_inches": snow_accum,
-            "rain_accum_inches": rain_accum,
-            "snow_density": snow_density,
+            **since_4pm(cursor, row[0], row[7]),
             "total_precip_inches": row[6],
             "measured_at": row[7],
             "last_updated": row[8]
@@ -797,97 +828,23 @@ def get_weather_history(
 
     raw_data = cursor.fetchall()
 
-    # Each row's 4pm baseline window, then ONE query for every candidate row in them
-    windows = []
-    for row in raw_data:
-        measured_at_str = row[6]
+    # The gauge from 24 h before the first row's 4 pm on: each row's hour needs the 24 h
+    # before it, and its since-4pm totals the hours since its 4 pm
+    figures = {}
+    if raw_data:
+        first = min(datetime.fromisoformat(row[6]) for row in raw_data)
+        figures = snow_by_hour(read_gauge(cursor, station_id, four_pm_before(first) - GAUGE_LOOKBACK))
 
-        # Parse measured_at to determine 4pm baseline time
-        measured_at = datetime.fromisoformat(measured_at_str)
-
-        # Determine cutoff time (4pm on the day before measured_at if measured_at is before 4pm,
-        # otherwise 4pm on the same day as measured_at)
-        if measured_at.hour < 16:
-            # Before 4pm: use 4pm yesterday as baseline
-            baseline_time = measured_at.replace(hour=16, minute=0, second=0, microsecond=0) - timedelta(days=1)
-        else:
-            # After 4pm: use 4pm today as baseline
-            baseline_time = measured_at.replace(hour=16, minute=0, second=0, microsecond=0)
-
-        # Baseline measurement at 4pm (±1 hour window)
-        baseline_start = (baseline_time - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-        baseline_end = (baseline_time + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-        windows.append((baseline_start, baseline_end, calendar.timegm(baseline_time.timetuple())))
-
-    # Raw rows (duplicates kept, no recorded_at filter), in the index order (measured_at, id)
-    # the old per-row lookup scanned. SQLite computes the epoch, as it did for the old ORDER BY.
-    candidates = []
-    if windows:
-        cursor.execute("""
-            SELECT measured_at, strftime('%s', measured_at), snow_depth_inches, total_precip_inches
-            FROM weather_data
-            WHERE station_id = ?
-            AND measured_at >= ?
-            AND measured_at <= ?
-            ORDER BY measured_at, id
-        """, (station_id, min(w[0] for w in windows), max(w[1] for w in windows)))
-        candidates = cursor.fetchall()
-    candidate_keys = [c[0] for c in candidates]
-
-    history = []
-    for row, (baseline_start, baseline_end, baseline_epoch) in zip(raw_data, windows):
-        snow_depth = row[4]
-        total_precip = row[5]
-
-        # The old lookup: the window compared as text, nearest by epoch, ties to the first
-        # row, an unparseable measured_at (NULL distance) sorting first
-        baseline = None
-        best = None
-        for c in candidates[bisect_left(candidate_keys, baseline_start):
-                            bisect_right(candidate_keys, baseline_end)]:
-            distance = -1 if c[1] is None else abs(int(c[1]) - baseline_epoch)
-            if best is None or distance < best:
-                best, baseline = distance, (c[2], c[3])
-
-        # Calculate accumulations
-        snow_accum = None
-        rain_accum = None
-        snow_density = None
-
-        if baseline and snow_depth is not None and baseline[0] is not None:
-            # Snow accumulation = current depth - baseline depth
-            snow_accum = max(0, snow_depth - baseline[0])
-
-            # Precipitation accumulation
-            if total_precip is not None and baseline[1] is not None:
-                total_precip_increase = max(0, total_precip - baseline[1])
-
-                # Calculate rain vs snow from precipitation increase
-                if snow_accum > 0:
-                    # Assume 10:1 snow:water ratio as baseline
-                    snow_water_equiv = snow_accum / 10.0
-                    rain_accum = max(0, total_precip_increase - snow_water_equiv)
-
-                    # Calculate actual snow density
-                    snow_water_only = total_precip_increase - rain_accum
-                    if snow_water_only > 0:
-                        snow_density = snow_water_only / snow_accum
-                else:
-                    # No snow accumulation, all precip is rain
-                    rain_accum = total_precip_increase
-
-        history.append({
-            "station_id": row[0],
-            "station_name": row[1],
-            "station_type": row[2],
-            "temperature_f": row[3],
-            "snow_depth_inches": row[4],
-            "snow_accum_inches": snow_accum,
-            "rain_accum_inches": rain_accum,
-            "snow_density": snow_density,
-            "measured_at": row[6],
-            "recorded_at": row[7]
-        })
+    history = [{
+        "station_id": row[0],
+        "station_name": row[1],
+        "station_type": row[2],
+        "temperature_f": row[3],
+        "snow_depth_inches": row[4],
+        **figures[row[6]],
+        "measured_at": row[6],
+        "recorded_at": row[7]
+    } for row in raw_data]
 
     conn.close()
     return history
@@ -933,52 +890,8 @@ def get_station_weather(station_id: str):
         conn.close()
         raise HTTPException(status_code=404, detail="Station not found")
 
-    measured_at_str = row[7]
-    snow_depth = row[5]
-    total_precip = row[6]
-
-    # Calculate 4pm baseline
-    measured_at = datetime.fromisoformat(measured_at_str)
-    if measured_at.hour < 16:
-        baseline_time = measured_at.replace(hour=16, minute=0, second=0, microsecond=0) - timedelta(days=1)
-    else:
-        baseline_time = measured_at.replace(hour=16, minute=0, second=0, microsecond=0)
-
-    baseline_start = (baseline_time - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-    baseline_end = (baseline_time + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-
-    cursor.execute("""
-        SELECT snow_depth_inches, total_precip_inches
-        FROM weather_data
-        WHERE station_id = ?
-        AND measured_at >= ?
-        AND measured_at <= ?
-        ORDER BY ABS(strftime('%s', measured_at) - strftime('%s', ?))
-        LIMIT 1
-    """, (station_id, baseline_start, baseline_end, baseline_time.strftime('%Y-%m-%d %H:%M:%S')))
-
-    baseline = cursor.fetchone()
+    accum = since_4pm(cursor, station_id, row[7])
     conn.close()
-
-    # Calculate accumulations
-    snow_accum = None
-    rain_accum = None
-    snow_density = None
-
-    if baseline and snow_depth is not None and baseline[0] is not None:
-        snow_accum = max(0, snow_depth - baseline[0])
-
-        if total_precip is not None and baseline[1] is not None:
-            total_precip_increase = max(0, total_precip - baseline[1])
-
-            if snow_accum > 0:
-                snow_water_equiv = snow_accum / 10.0
-                rain_accum = max(0, total_precip_increase - snow_water_equiv)
-                snow_water_only = total_precip_increase - rain_accum
-                if snow_water_only > 0:
-                    snow_density = snow_water_only / snow_accum
-            else:
-                rain_accum = total_precip_increase
 
     return {
         "station_id": row[0],
@@ -987,9 +900,7 @@ def get_station_weather(station_id: str):
         "station_type": row[3],
         "temperature_f": row[4],
         "snow_depth_inches": row[5],
-        "snow_accum_inches": snow_accum,
-        "rain_accum_inches": rain_accum,
-        "snow_density": snow_density,
+        **accum,
         "total_precip_inches": row[6],
         "measured_at": row[7],
         "last_updated": row[8]

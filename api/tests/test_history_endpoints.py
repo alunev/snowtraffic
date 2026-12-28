@@ -2,13 +2,15 @@
 bounded number of SQL statements.
 
 The reference is tests/old_impl.py, a verbatim copy of the old per-timestamp endpoints.
-Both apps read the same seeded database. Two behaviour changes since,
+Both apps read the same seeded database. Three behaviour changes since,
 so the golden comparison asks the old loop for what the new code should now return:
 - /segments defaults to limit=5000 (was 1000), so the old loop is asked with limit=5000.
 - /weather/history's window is honest and on measurement time: hours=24 is the last 24 h of
   measured_at on the station clock (UTC-8), where the old loop compared poll times as text
   and let in every row of the cutoff's date. The old loop is asked for a wider window and
-  its rows are cut at the honest cutoff, then the limit applied."""
+  its rows are cut at the honest cutoff, then the limit applied.
+- /weather/history's snow and rain figures come from the precipitation gauge, not the depth
+  sensor (test_snow_totals.py), so the comparison leaves them out of both sides."""
 import hashlib
 import re
 import sqlite3
@@ -110,11 +112,19 @@ def honest_from_old(old, url):
     return [r for r in rows if datetime.fromisoformat(r["measured_at"]) >= cutoff][:limit]
 
 
+SNOW_FIGURES = {"snow_accum_inches", "rain_accum_inches", "snow_density",
+                "hour_snow_inches", "hour_rain_inches"}
+
+
+def without_snow_figures(rows):
+    return [{k: v for k, v in r.items() if k not in SNOW_FIGURES} for r in rows]
+
+
 @pytest.mark.parametrize("url", WEATHER_QUERIES)
 def test_weather_same_rows_as_the_old_loop_in_the_honest_window(seeded_db, new, old, url):
     got = new.get(url)
     assert got.status_code == 200, got.text
-    assert got.json() == honest_from_old(old, url)
+    assert without_snow_figures(got.json()) == without_snow_figures(honest_from_old(old, url))
 
 
 def test_segments_default_is_the_whole_30_day_window(seeded_db, new):
@@ -208,8 +218,7 @@ def test_fixture_exercises_the_edges(seeded_db, new):
     assert len(segs) > 1000  # past the old default limit
     assert any(s["duration_min"] is None for r in segs for s in r["segments"])
     hist = new.get("/weather/history?hours=720").json()
-    accum = [r["snow_accum_inches"] for r in hist]
-    assert None in accum and any(a for a in accum)  # some hours lack a baseline, most have one
+    assert any(r["snow_accum_inches"] for r in hist)
     assert any(len(r["measured_at"]) == 10 for r in hist)  # a date-only row
 
 

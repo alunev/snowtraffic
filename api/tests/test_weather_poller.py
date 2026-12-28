@@ -358,7 +358,8 @@ def test_a_poll_before_depth_arrives_does_not_blank_the_4pm_baseline(poller, db,
     """End to end. A poll in the 16:00 hour sees temperature and precip for 16:00 but depth
     only up to 15:00; the next poll sees all of 16:00; later, 18:00. A 16:00 row without
     depth would be picked as the 4 pm baseline (first row of the hour) and every total
-    until the next 4 pm would be null."""
+    until the next 4 pm would be null. The totals now come from the gauge: 0.2 in of water
+    at 10 to 1."""
     day = station_day(1)  # yesterday: its 18:00 is past and well inside the 720 h window
     hours = lambda *hs: [(f"{day} {h}:00", v) for h, v in hs]  # noqa: E731
     upstream.answer = Response(200, snotel(TOBS=hours((15, 30.0), (16, 30.0)),
@@ -377,5 +378,5 @@ def test_a_poll_before_depth_arrives_does_not_blank_the_4pm_baseline(poller, db,
     monkeypatch.setattr(main, "DB_PATH", db)
     client = TestClient(main.app)
     newest = client.get("/weather/history?hours=720").json()[-1]
-    assert (newest["measured_at"], newest["snow_accum_inches"]) == (f"{day} 18:00", 3.0)
-    assert client.get("/weather/current").json()[0]["snow_accum_inches"] == 3.0
+    assert (newest["measured_at"], newest["snow_accum_inches"]) == (f"{day} 18:00", 2.0)
+    assert client.get("/weather/current").json()[0]["snow_accum_inches"] == 2.0
