@@ -4,5 +4,5 @@
 #   uv pip compile --generate-hashes --python-version 3.12 --python-platform x86_64-unknown-linux-gnu poller/requirements.in -o poller/requirements.txt
 # The VPS installs requirements.txt with --require-hashes --only-binary :all:.
 requests==2.34.2
-python-dotenv==1.2.4
-boto3==1.43.126
+python-dotenv==1.2.5
+boto3==1.45.10
